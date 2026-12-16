@@ -269,3 +269,283 @@ def test_split_requests_separates_already_researched_names():
     new, done = worklist.split_requests(reqs, {"AAPL": "2026-07-10"})
     assert [r["ticker"] for r in new] == ["KTB"]
     assert [(r["ticker"], r["thesis_date"]) for r in done] == [("AAPL", "2026-07-10")]
+
+
+# --- relevance gate: a due PASS reopen dispatches only while the name matters --
+
+
+def _newest(*lines):
+    return worklist.newest_verdict_lines(lines)
+
+
+def test_split_reopens_keeps_held_screened_requested_and_buy():
+    newest = _newest(
+        "2026-09-01 HLD UNPROVEN call=PASS reopen=2026-11-01:q3",
+        "2026-09-01 SCR UNPROVEN call=PASS reopen=2026-11-01:q3",
+        "2026-09-01 REQ UNPROVEN call=PASS reopen=2026-11-01:q3",
+        "2026-09-01 BUY SOUND call=BUY reopen=2026-11-01:q3",
+        "2026-09-01 OLD UNPROVEN conditions=3 reopen=2026-11-01:q3",
+        "2026-09-01 GONE UNPROVEN call=PASS reopen=2026-11-01:q3",
+    )
+    due = worklist.due_reopens(newest, "2026-12-16")
+    live, dormant = worklist.split_reopens(
+        due, newest, held={"HLD"}, on_screen={"SCR"}, requested={"REQ"}
+    )
+    assert [r[0] for r in live] == ["BUY", "HLD", "OLD", "REQ", "SCR"]
+    assert [r[0] for r in dormant] == ["GONE"]
+
+
+def test_reopen_is_live_treats_a_missing_call_as_live():
+    """Lines older than the call= field carry no call; unknown is not PASS."""
+    line = "2026-07-01 OLD UNPROVEN conditions=3 reopen=2026-08-01:q2"
+    assert worklist.reopen_is_live("OLD", line, set(), set())
+    assert worklist.call_of(line) is None
+    assert worklist.call_of("2026-07-01 X SOUND call=PASS conditions=1") == "PASS"
+
+
+def _research(tmp_path, *lines):
+    research = tmp_path / "research"
+    research.mkdir()
+    for line in lines:
+        (research / f"{line.split()[1]}-{line.split()[0]}.md").write_text("x")
+    (research / "verdicts.log").write_text("".join(f"{ln}\n" for ln in lines))
+    return research
+
+
+def _portfolio(tmp_path, *symbols, options=()):
+    import sqlite3
+
+    path = tmp_path / "portfolio.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        "CREATE TABLE positions (symbol TEXT, quantity TEXT);"
+        "CREATE VIEW v_latest_positions AS SELECT symbol, quantity FROM positions;"
+        "CREATE TABLE opts (underlying TEXT, quantity REAL);"
+        "CREATE VIEW v_latest_option_positions AS SELECT underlying, quantity FROM opts;"
+    )
+    conn.executemany("INSERT INTO positions VALUES (?, '2')", [(s,) for s in symbols])
+    conn.execute("INSERT INTO positions VALUES ('SOLD', '0')")
+    conn.executemany("INSERT INTO opts VALUES (?, -1)", [(s,) for s in options])
+    conn.commit()
+    conn.close()
+    return str(path)
+
+
+def test_read_held_counts_equity_and_option_legs_but_not_zero_lots(tmp_path):
+    held, err = worklist.read_held(_portfolio(tmp_path, "AAA", options=("PUT",)))
+    assert err is None
+    assert held == {"AAA", "PUT"}
+
+
+def test_read_held_missing_db_is_an_error_not_empty(tmp_path):
+    held, err = worklist.read_held(str(tmp_path / "nope.db"))
+    assert held == set() and err == "FileNotFoundError"
+
+
+def test_build_parks_dormant_pass_reopens_outside_the_max_cap(tmp_path, monkeypatch):
+    research = _research(
+        tmp_path,
+        "2026-09-01 HLD UNPROVEN call=PASS reopen=2026-11-01:q3",
+        "2026-09-01 GONE UNPROVEN call=PASS reopen=2026-11-02:q3",
+        "2026-09-01 SCR UNPROVEN call=PASS reopen=2026-11-03:q3",
+    )
+    monkeypatch.setattr(worklist, "read_candidates", lambda db: (["SCR"], "2026-12-16", None))
+    doc = worklist.build(
+        "stocks.db",
+        research,
+        "2026-12-16",
+        "reopen",
+        max_n=1,
+        portfolio_db=_portfolio(tmp_path, "HLD"),
+        scorer_db=_scorer(tmp_path, {}),
+    )
+    assert [r[0] for r in doc["reopens"]] == ["HLD"]
+    assert doc["dropped"] == ["SCR"]
+    assert [r[0] for r in doc["dormant"]] == ["GONE"]
+    assert doc["errors"] == []
+    out = "\n".join(worklist.format_worklist(doc))
+    assert "dormant" in out and "GONE" in out
+
+
+def test_build_blind_gate_keeps_every_reopen_live(tmp_path, monkeypatch):
+    """An unreadable portfolio must never park a held name: all stay live,
+    and the ! line makes the worklist INCOMPLETE."""
+    research = _research(tmp_path, "2026-09-01 GONE UNPROVEN call=PASS reopen=2026-11-02:q3")
+    monkeypatch.setattr(worklist, "read_candidates", lambda db: ([], "2026-12-16", None))
+    doc = worklist.build(
+        "stocks.db",
+        research,
+        "2026-12-16",
+        "reopen",
+        max_n=None,
+        portfolio_db=str(tmp_path / "missing.db"),
+        scorer_db=_scorer(tmp_path, {}),
+    )
+    assert [r[0] for r in doc["reopens"]] == ["GONE"]
+    assert doc["dormant"] == []
+    assert any("portfolio.db" in e for e in doc["errors"])
+
+
+def test_build_skips_the_gate_reads_when_no_due_reopen_is_a_pass(tmp_path, monkeypatch):
+    research = _research(tmp_path, "2026-09-01 BUY SOUND call=BUY reopen=2026-11-02:q3")
+
+    def boom(db):
+        raise AssertionError("gate must not read the screen")
+
+    monkeypatch.setattr(worklist, "read_candidates", boom)
+    doc = worklist.build("stocks.db", research, "2026-12-16", "reopen", max_n=None)
+    assert [r[0] for r in doc["reopens"]] == ["BUY"] and doc["errors"] == []
+
+
+def test_build_a_request_revives_a_dormant_reopen(tmp_path, monkeypatch):
+    research = _research(tmp_path, "2026-09-01 GONE UNPROVEN call=PASS reopen=2026-11-02:q3")
+    monkeypatch.setattr(worklist, "read_candidates", lambda db: ([], "2026-12-16", None))
+    monkeypatch.setattr(
+        worklist,
+        "read_requests",
+        lambda repo=None: ([_issue(7, "Research: GONE", body="")], None),
+    )
+    doc = worklist.build(
+        "stocks.db",
+        research,
+        "2026-12-16",
+        "all",
+        max_n=None,
+        portfolio_db=_portfolio(tmp_path),
+        scorer_db=_scorer(tmp_path, {}),
+    )
+    assert [r[0] for r in doc["reopens"]] == ["GONE"]
+    assert doc["dormant"] == []
+    (done,) = doc["requested_done"]
+    assert done["ticker"] == "GONE" and done["reopen_due"] is True
+    out = "\n".join(worklist.format_worklist(doc))
+    assert "reopen due" in out
+
+
+# --- triage.log: a checked-not-fired trigger rolls forward -------------------
+
+
+def test_rolled_forward_applies_only_to_the_current_thesis():
+    newest = _newest(
+        "2026-09-01 SYK UNPROVEN call=PASS reopen=2026-11-01:q3",
+        "2026-10-01 NEW UNPROVEN call=PASS reopen=2026-11-01:q3",
+    )
+    triage = [
+        "# header",
+        "2026-12-16 SYK thesis=2026-09-01 trigger=2026-11-01:q3 not-fired next=2027-02-05 evidence=x",
+        "2026-12-16 NEW thesis=2026-08-01 trigger=2026-11-01:q3 not-fired next=2027-02-05 evidence=x",
+        "garbage line",
+    ]
+    rolled = worklist.rolled_forward(newest, triage)
+    assert rolled == {"SYK": "2027-02-05"}
+    assert worklist.due_reopens(newest, "2026-12-16", rolled) == [
+        ("NEW", "2026-11-01", "q3", "2026-10-01")
+    ]
+    assert worklist.due_reopens(newest, "2027-02-05", rolled)[1] == (
+        "SYK",
+        "2027-02-05",
+        "q3",
+        "2026-09-01",
+    )
+
+
+def test_rolled_forward_newest_check_wins():
+    newest = _newest("2026-09-01 SYK UNPROVEN call=PASS reopen=2026-11-01:q3")
+    triage = [
+        "2027-02-06 SYK thesis=2026-09-01 trigger=2027-02-05:q3 not-fired next=2027-05-01 evidence=y",
+        "2026-12-16 SYK thesis=2026-09-01 trigger=2026-11-01:q3 not-fired next=2027-02-05 evidence=x",
+    ]
+    assert worklist.rolled_forward(newest, triage) == {"SYK": "2027-05-01"}
+
+
+def test_build_reads_triage_log_and_marks_rolled_rows(tmp_path):
+    research = _research(tmp_path, "2026-09-01 SYK UNPROVEN conditions=3 reopen=2026-11-01:q3")
+    (research / "triage.log").write_text(
+        "2026-11-02 SYK thesis=2026-09-01 trigger=2026-11-01:q3 not-fired next=2026-12-01 evidence=x\n"
+    )
+    doc = worklist.build("unused.db", research, "2026-12-16", "reopen", max_n=None)
+    assert doc["reopens"] == [("SYK", "2026-12-01", "q3", "2026-09-01")]
+    assert doc["rolled"] == {"SYK": "2026-12-01"}
+    assert "rolled" in "\n".join(worklist.format_worklist(doc))
+
+
+# --- screen revival: a PASS name counts as back only if it re-entered --------
+
+
+def test_revived_on_screen_needs_an_entry_after_the_thesis():
+    newest = _newest(
+        "2026-09-01 STAY UNPROVEN call=PASS reopen=2026-11-01:q3",
+        "2026-09-01 BACK UNPROVEN call=PASS reopen=2026-11-01:q3",
+        "2026-09-01 NOREC UNPROVEN call=PASS reopen=2026-11-01:q3",
+    )
+    entries = {"STAY": "2026-08-20", "BACK": "2026-10-15"}
+    revived = worklist.revived_on_screen({"STAY", "BACK", "NOREC", "NEW"}, entries, newest)
+    # NOREC: on screen with no recorded entry (the ledger lags) -- unknown is live.
+    assert revived == {"BACK", "NOREC", "NEW"}
+
+
+def test_reopen_reason_ranks_held_over_screen():
+    line = "2026-09-01 X UNPROVEN call=PASS reopen=2026-11-01:q3"
+    assert worklist.reopen_reason("X", line, {"X"}, {"X"}) == "held"
+    assert worklist.reopen_reason("X", line, set(), {"X"}) == "screen"
+    assert worklist.reopen_reason("X", line, set(), set(), {"X"}) == "requested"
+    assert worklist.reopen_reason("X", line, set(), set()) is None
+    buy = "2026-09-01 X SOUND call=BUY reopen=2026-11-01:q3"
+    assert worklist.reopen_reason("X", buy, set(), {"X"}) == "call"
+
+
+def _scorer(tmp_path, entries):
+    import sqlite3
+
+    path = tmp_path / "scorer.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE t (symbol TEXT, entry_date TEXT)")
+    conn.execute("CREATE VIEW v_candidate_quality_trend AS SELECT symbol, entry_date FROM t")
+    conn.executemany("INSERT INTO t VALUES (?, ?)", list(entries.items()))
+    conn.commit()
+    conn.close()
+    return str(path)
+
+
+def test_build_splits_screen_pass_reopens_into_check_first(tmp_path, monkeypatch):
+    research = _research(
+        tmp_path,
+        "2026-09-01 HLD UNPROVEN call=PASS reopen=2026-11-01:q3",
+        "2026-09-01 BACK UNPROVEN call=PASS reopen=2026-11-02:q3",
+        "2026-09-01 STAY UNPROVEN call=PASS reopen=2026-11-03:q3",
+    )
+    monkeypatch.setattr(
+        worklist, "read_candidates", lambda db: (["BACK", "STAY"], "2026-12-16", None)
+    )
+    doc = worklist.build(
+        "stocks.db",
+        research,
+        "2026-12-16",
+        "reopen",
+        max_n=None,
+        portfolio_db=_portfolio(tmp_path, "HLD"),
+        scorer_db=_scorer(tmp_path, {"BACK": "2026-10-15", "STAY": "2026-08-20"}),
+    )
+    assert [r[0] for r in doc["reopens"]] == ["HLD", "BACK"]
+    assert doc["check_first"] == ["BACK"]
+    assert [r[0] for r in doc["dormant"]] == ["STAY"]
+    out = "\n".join(worklist.format_worklist(doc))
+    assert "check-first" in out
+    # Only full runs count toward the total; BACK is a cheap check.
+    assert "1 name(s) to research" in out
+
+
+def test_build_unreadable_scorer_parks_nothing(tmp_path, monkeypatch):
+    research = _research(tmp_path, "2026-09-01 STAY UNPROVEN call=PASS reopen=2026-11-03:q3")
+    monkeypatch.setattr(worklist, "read_candidates", lambda db: (["STAY"], "2026-12-16", None))
+    doc = worklist.build(
+        "stocks.db",
+        research,
+        "2026-12-16",
+        "reopen",
+        max_n=None,
+        portfolio_db=_portfolio(tmp_path),
+        scorer_db=str(tmp_path / "missing.db"),
+    )
+    assert [r[0] for r in doc["reopens"]] == ["STAY"] and doc["dormant"] == []
+    assert any("scorer.db" in e for e in doc["errors"])

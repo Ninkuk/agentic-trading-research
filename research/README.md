@@ -24,9 +24,18 @@ UNPROVEN?" is answerable with data; the one-way-check freeze in
 A verdict line may carry the thesis's stated revisit trigger as
 `reopen=<YYYY-MM-DD>:<slug>` (dated) or `reopen=event:<slug>` (undated). Both
 are listed on the dashboard's research section. A dated trigger that has
-arrived is also worklist B of the
-`research-sweep` skill (`tools/research/worklist.py`), which re-researches
-it; `event:` triggers stay grep-only there. The slug is a pointer; the thesis
-file holds the actual condition.
+arrived is worklist B of the `research-sweep` skill
+(`tools/research/worklist.py`) while its name is live: held, requested, not
+called PASS, or re-entered the candidates screen after the thesis (that last
+one is re-researched only if a cheap check finds the trigger fired).
+Otherwise it is dormant until one of those turns true. `event:` triggers stay
+grep-only there. The slug is a pointer; the thesis file holds the actual
+condition.
 Only a ticker's newest verdict line counts: re-researching a name retires
 the older thesis's trigger.
+
+`triage.log` holds the sweep's checked-not-fired triggers, one line each:
+`<date> <TICKER> thesis=<thesis date> trigger=<due>:<slug> not-fired next=<YYYY-MM-DD> evidence=<slug>`.
+A line moves that thesis's due date to `next`; re-researching the name
+retires it. Rolls never go in `verdicts.log`, whose line count measures
+verdict drift.

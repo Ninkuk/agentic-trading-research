@@ -173,3 +173,77 @@ def test_filings_since_is_none_without_edgar_db(tmp_path):
     (tmp_path / "data").mkdir()
     rows = data._research(str(tmp_path / "data"), NOW)["rows"]
     assert rows[0]["filings_since"] is None
+
+
+def _write_full_pdb(data_dir: Path, *symbols: str) -> None:
+    """portfolio.db with both views the reopen gate reads (worklist.read_held)."""
+    data_dir.mkdir(exist_ok=True)
+    conn = sqlite3.connect(data_dir / "portfolio.db")
+    conn.executescript(
+        "CREATE TABLE positions (symbol TEXT, quantity TEXT);"
+        "CREATE VIEW v_latest_positions AS SELECT symbol, quantity FROM positions;"
+        "CREATE TABLE opts (underlying TEXT, quantity REAL);"
+        "CREATE VIEW v_latest_option_positions AS SELECT underlying, quantity FROM opts;"
+    )
+    conn.executemany("INSERT INTO positions VALUES (?, '1')", [(s,) for s in symbols])
+    conn.commit()
+    conn.close()
+
+
+def _write_scorer(data_dir: Path, entries: dict[str, str]) -> None:
+    """scorer.db exposing the episode entry dates the re-entry rule reads."""
+    data_dir.mkdir(exist_ok=True)
+    conn = sqlite3.connect(data_dir / "scorer.db")
+    conn.execute("CREATE TABLE t (symbol TEXT, entry_date TEXT)")
+    conn.execute("CREATE VIEW v_candidate_quality_trend AS SELECT symbol, entry_date FROM t")
+    conn.executemany("INSERT INTO t VALUES (?, ?)", list(entries.items()))
+    conn.commit()
+    conn.close()
+
+
+def test_due_pass_reopen_off_book_is_dormant_and_ranks_after_events(tmp_path, monkeypatch):
+    _write_vlog(
+        tmp_path / "research",
+        "2026-07-01 STAY UNPROVEN call=PASS conditions=1 reopen=2026-07-19:q2",
+        "2026-07-01 GONE UNPROVEN call=PASS conditions=1 reopen=2026-07-20:q2",
+        "2026-07-01 HLD UNPROVEN call=PASS conditions=1 reopen=2026-07-21:q2",
+        "2026-07-01 SCR UNPROVEN call=PASS conditions=1 reopen=2026-07-21:q2",
+        "2026-07-01 EVT UNPROVEN call=PASS conditions=1 reopen=event:deal",
+        "2026-07-01 FUT UNPROVEN call=PASS conditions=1 reopen=2026-08-20:q3",
+    )
+    _write_full_pdb(tmp_path / "data", "HLD")
+    # SCR re-entered after its thesis; STAY has sat on the list since before it.
+    _write_scorer(tmp_path / "data", {"SCR": "2026-07-10", "STAY": "2026-06-01"})
+    monkeypatch.setattr(data, "_screen_symbols", lambda data_dir: {"SCR", "STAY"})
+    sec = data._research(str(tmp_path / "data"), NOW)
+    rows = {r["ticker"]: r for r in sec["rows"]}
+    assert rows["GONE"]["dormant"] is True and rows["STAY"]["dormant"] is True
+    assert not any(rows[t]["dormant"] for t in ("HLD", "SCR", "EVT", "FUT"))
+    assert [r["ticker"] for r in sec["rows"]] == ["HLD", "SCR", "FUT", "EVT", "STAY", "GONE"]
+    # GONE is inside the week window but parked: the chip counts live work only.
+    assert sec["verdict"]["text"] == "2 due this week"
+    assert "dormant" in [c["key"] for c in sec["columns"]]
+
+
+def test_blind_gate_parks_nothing(tmp_path, monkeypatch):
+    _write_vlog(
+        tmp_path / "research",
+        "2026-07-01 GONE UNPROVEN call=PASS conditions=1 reopen=2026-07-20:q2",
+    )
+    _write_full_pdb(tmp_path / "data")
+    monkeypatch.setattr(data, "_screen_symbols", lambda data_dir: None)
+    (row,) = data._research(str(tmp_path / "data"), NOW)["rows"]
+    assert row["dormant"] is False
+
+
+def test_triage_log_rolls_the_reopen_date(tmp_path):
+    _write_vlog(
+        tmp_path / "research",
+        "2026-07-01 SYK UNPROVEN conditions=1 reopen=2026-07-10:q2",
+    )
+    (tmp_path / "research" / "triage.log").write_text(
+        "2026-07-11 SYK thesis=2026-07-01 trigger=2026-07-10:q2 not-fired next=2026-10-30 evidence=x\n"
+    )
+    _write_pdb(tmp_path / "data")
+    (row,) = data._research(str(tmp_path / "data"), NOW)["rows"]
+    assert row["due"] == "2026-10-30"

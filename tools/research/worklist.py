@@ -4,14 +4,25 @@ which event: triggers remain open (listed for verification, never auto-due),
 and which names visitors have requested through the repo's `research-request`
 GitHub issues (the landing page's suggest box files one per ticker).
 
+A due reopen dispatches only while its name is live (`reopen_reason`): held,
+requested, not called PASS, or back on the screen -- re-entered after its
+thesis, not merely still there (`revived_on_screen`). A PASS revived by the
+screen alone is check-first: it runs only if the cheap trigger check finds
+it fired. The rest go dormant -- counted, never dropped silently -- and wake
+when one of those turns true. A trigger the sweep checked and found not fired
+rolls forward via research/triage.log (`rolled_forward`), never via a
+verdicts.log line.
+
 A pure core under an impure shell. The rules -- `index_theses`,
 `newest_verdict_lines`, `due_reopens`, `open_event_triggers`, `unresearched`,
 `parse_requests`, `split_requests`, `build`, `format_worklist` -- take
 already-read inputs (filenames, ledger lines, symbols, issue dicts, a Phoenix
 date) and return plain data, so they are testable without a filesystem, a DB
 or GitHub. The shell around them is small and named:
-`list_theses`/`read_verdicts` read `research/`, `read_candidates` opens
-`stocks.db` read-only, `read_requests` shells out to `gh issue list`, and
+`list_theses`/`read_verdicts`/`read_triage` read `research/`,
+`read_candidates` opens `stocks.db`, `read_held` `portfolio.db` and
+`read_screen_entries` `scorer.db` read-only,
+`read_requests` shells out to `gh issue list`, and
 `main` is the CLI that injects `now_iso`. Nothing below `main` reads the wall
 clock, and nothing here writes anything -- an issue is closed by the
 research-sweep skill after the human gate, never by this module.
@@ -50,6 +61,12 @@ THESIS_RE = re.compile(r"^([A-Z0-9.\-]+)-(\d{4}-\d{2}-\d{2})\.md$")
 # dashboard renders both. Keeping them adjacent stops the pair from drifting.
 REOPEN_DATED_RE = re.compile(r"\breopen=(\d{4}-\d{2}-\d{2}):(\S+)")
 REOPEN_FIELD_RE = re.compile(r"\breopen=(\d{4}-\d{2}-\d{2}|event):(\S+)")
+CALL_RE = re.compile(r"\bcall=(BUY|PASS)\b")
+# research/triage.log: one line per checked-not-fired dated trigger.
+TRIAGE_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}) (\S+) thesis=(\d{4}-\d{2}-\d{2}) "
+    r"trigger=\S+ not-fired next=(\d{4}-\d{2}-\d{2})\b"
+)
 
 
 def index_theses(filenames: Iterable[str]) -> dict[str, str]:
@@ -89,22 +106,123 @@ def newest_verdict_lines(lines: Iterable[str]) -> dict[str, tuple[str, str]]:
 
 
 def due_reopens(
-    newest: Mapping[str, tuple[str, str]], today: str
+    newest: Mapping[str, tuple[str, str]],
+    today: str,
+    rolled: Mapping[str, str] | None = None,
 ) -> list[tuple[str, str, str, str]]:
     """Dated reopen triggers that have come due: reopen_date <= today
-    (Phoenix). No floor -- a trigger is retired only by re-researching the
-    name, so one still sitting past its date is genuinely unanswered, and an
-    on-demand sweep must not drop it for being invoked on the wrong day.
-    event: triggers never surface here. Sorted by (due, ticker).
+    (Phoenix), where `rolled` (from rolled_forward) replaces a checked-not-
+    fired trigger's date. No floor -- relevance, not age, parks a trigger
+    (split_reopens). event: triggers never surface here. Sorted by
+    (due, ticker).
 
     Returns (ticker, due, slug, thesis_date) tuples."""
+    rolled = rolled or {}
     due: list[tuple[str, str, str, str]] = []
     for ticker, (thesis_date, line) in newest.items():
         m = REOPEN_DATED_RE.search(line)
-        if m and m.group(1) <= today:
-            due.append((ticker, m.group(1), m.group(2), thesis_date))
+        when = rolled.get(ticker, m.group(1)) if m else None
+        if m and when is not None and when <= today:
+            due.append((ticker, when, m.group(2), thesis_date))
     due.sort(key=lambda row: (row[1], row[0]))
     return due
+
+
+def call_of(line: str) -> str | None:
+    """The verdict line's ownership call, or None on lines predating call=."""
+    m = CALL_RE.search(line)
+    return m.group(1) if m else None
+
+
+def revived_on_screen(
+    on_screen: Iterable[str],
+    entries: Mapping[str, str],
+    newest: Mapping[str, tuple[str, str]],
+) -> set[str]:
+    """Screen names that count as BACK: the current on-list episode entered
+    after the thesis (`entries` from scorer.db's v_candidate_quality_trend).
+    A PASS made while the name sat on the list learns nothing from it still
+    being there. No thesis or no recorded entry (the ledger lags) is back --
+    unknown is live."""
+    revived: set[str] = set()
+    for t in on_screen:
+        entry = entries.get(t)
+        if t not in newest or entry is None or entry > newest[t][0]:
+            revived.add(t)
+    return revived
+
+
+def reopen_reason(
+    ticker: str,
+    line: str,
+    held: Iterable[str],
+    on_screen: Iterable[str],
+    requested: Iterable[str] = (),
+) -> str | None:
+    """Why a due reopen is live -- 'held', 'requested', 'call' (not PASS; a
+    missing call is unknown, not PASS) or 'screen' (pass `revived_on_screen`,
+    not the raw screen) -- or None when it is dormant. 'screen' is the
+    check-first reason: the run goes ahead only on a FIRED trigger."""
+    if ticker in held:
+        return "held"
+    if ticker in requested:
+        return "requested"
+    if call_of(line) != "PASS":
+        return "call"
+    if ticker in on_screen:
+        return "screen"
+    return None
+
+
+def reopen_is_live(
+    ticker: str,
+    line: str,
+    held: Iterable[str],
+    on_screen: Iterable[str],
+    requested: Iterable[str] = (),
+) -> bool:
+    """Shared with the dashboard so both park the same names."""
+    return reopen_reason(ticker, line, held, on_screen, requested) is not None
+
+
+def split_reopens(
+    reopens: Iterable[tuple[str, str, str, str]],
+    newest: Mapping[str, tuple[str, str]],
+    held: Iterable[str],
+    on_screen: Iterable[str],
+    requested: Iterable[str] = (),
+) -> tuple[list[tuple[str, str, str, str]], list[tuple[str, str, str, str]]]:
+    """(live, dormant) due reopens, each in input order. Without this every
+    thesis ever written reopens every quarter: the load grows with the
+    archive, not with the book."""
+    held, on_screen, requested = set(held), set(on_screen), set(requested)
+    live: list[tuple[str, str, str, str]] = []
+    dormant: list[tuple[str, str, str, str]] = []
+    for row in reopens:
+        line = newest[row[0]][1] if row[0] in newest else ""
+        target = live if reopen_is_live(row[0], line, held, on_screen, requested) else dormant
+        target.append(row)
+    return live, dormant
+
+
+def rolled_forward(
+    newest: Mapping[str, tuple[str, str]], triage_lines: Iterable[str]
+) -> dict[str, str]:
+    """{ticker: next due date} from research/triage.log. A line applies only
+    while its thesis= is the ticker's newest verdict's thesis date, so a
+    re-research retires every roll on the old thesis. Newest check wins
+    (ties: later line); malformed and comment lines are skipped."""
+    best: dict[str, tuple[str, str]] = {}
+    for raw in triage_lines:
+        m = TRIAGE_RE.match(raw.strip())
+        if not m:
+            continue
+        checked, ticker, thesis, nxt = m.groups()
+        if ticker not in newest or newest[ticker][0] != thesis:
+            continue
+        if ticker not in best or checked >= best[ticker][0]:
+            best[ticker] = (checked, nxt)
+    return {t: nxt for t, (_checked, nxt) in best.items()}
 
 
 def open_event_triggers(newest: Mapping[str, tuple[str, str]]) -> list[tuple[str, str, str]]:
@@ -270,6 +388,60 @@ def read_candidates(db_path: str) -> tuple[list[str], str | None, str | None]:
         return [], None, type(e).__name__
 
 
+def read_held(db_path: str) -> tuple[set[str], str | None]:
+    """Symbols with a live position in the latest portfolio snapshot: equity
+    quantity > 0, or any non-zero option leg's underlying. (set(), error class
+    name) on failure -- the gate treats that as blind, never as 'holds
+    nothing', or a held name would go dormant."""
+    from sources.common.dbattach import connect_ro
+
+    try:
+        conn = connect_ro(db_path)
+        try:
+            held = {
+                r[0]
+                for r in conn.execute(
+                    "SELECT symbol FROM v_latest_positions WHERE CAST(quantity AS REAL) > 0"
+                )
+            }
+            held |= {
+                r[0]
+                for r in conn.execute(
+                    "SELECT underlying FROM v_latest_option_positions"
+                    " WHERE CAST(quantity AS REAL) != 0"
+                )
+            }
+            return held, None
+        finally:
+            conn.close()
+    except Exception as e:
+        return set(), type(e).__name__
+
+
+def read_screen_entries(db_path: str) -> tuple[dict[str, str], str | None]:
+    """{symbol: current on-list episode entry date} from scorer.db, or
+    ({}, error class name)."""
+    from sources.common.dbattach import connect_ro
+
+    try:
+        conn = connect_ro(db_path)
+        try:
+            rows = conn.execute("SELECT symbol, entry_date FROM v_candidate_quality_trend")
+            return {r[0]: r[1] for r in rows}, None
+        finally:
+            conn.close()
+    except Exception as e:
+        return {}, type(e).__name__
+
+
+def read_triage(research_dir: Path) -> list[str]:
+    """research/triage.log lines; a missing file is empty (nothing rolled)."""
+    path = research_dir / "triage.log"
+    if not path.is_file():
+        return []
+    return path.read_text(encoding="utf-8").splitlines()
+
+
 def read_verdicts(research_dir: Path) -> tuple[dict[str, tuple[str, str]], str | None]:
     """Newest verdict line per ticker, or ({}, error class name)."""
     try:
@@ -297,6 +469,8 @@ def build(
     max_n: int | None,
     now_iso: str | None = None,
     repo: str | None = None,
+    portfolio_db: str = "data/portfolio.db",
+    scorer_db: str = "data/scorer.db",
 ) -> dict[str, Any]:
     """The worklists plus whatever went wrong reading them. Reopens lead --
     they answer a live question on a name that may be held -- then requested
@@ -307,10 +481,20 @@ def build(
     `now_iso` is the injected clock, used only to age-label the stocks.db
     snapshot date; omit it and the date is reported un-aged. `data_date` is
     None whenever the screen was not consulted (kind='reopen') or could not
-    be read -- which is what `errors` is for."""
+    be read -- which is what `errors` is for.
+
+    Due reopens pass the relevance gate (split_reopens); portfolio.db, the
+    screen and scorer.db's entry dates are read for it only when a due reopen
+    is a PASS, the only kind it can park or check first. A failed gate read
+    keeps every reopen live and reports `!`."""
     errors: list[str] = []
     new: list[str] = []
+    symbols: list[str] | None = None
+    newest: dict[str, tuple[str, str]] = {}
+    rolled: dict[str, str] = {}
     reopens: list[tuple[str, str, str, str]] = []
+    dormant: list[tuple[str, str, str, str]] = []
+    check_first: list[str] = []
     events: list[tuple[str, str, str]] = []
     requests: list[dict[str, Any]] = []
     requested_done: list[dict[str, Any]] = []
@@ -320,20 +504,23 @@ def build(
     theses = list_theses(research_dir)
 
     if kind in ("new", "both", "all"):
-        symbols, data_date, err = read_candidates(db_path)
+        read, data_date, err = read_candidates(db_path)
         if err:
             # No snapshot line on a failed read: the ! line above already
             # says the screen is missing, and "date unknown" reads as a
             # header quirk rather than an outage.
             errors.append(f"candidates unreadable ({err})")
         else:
+            symbols = read
             data_age = _age_label(data_date, now_iso)
-        new = unresearched(symbols, theses)
+        new = unresearched(read, theses)
     if kind in ("reopen", "both", "all"):
         newest, err = read_verdicts(research_dir)
         if err:
             errors.append(f"verdicts.log unreadable ({err})")
-        reopens = due_reopens(newest, today)
+        rolled = rolled_forward(newest, read_triage(research_dir))
+        reopens = due_reopens(newest, today, rolled)
+        rolled = {t: d for t, d in rolled.items() if t in {r[0] for r in reopens}}
         events = open_event_triggers(newest)
     if kind in ("requests", "all"):
         issues, err = read_requests(repo=repo)
@@ -343,6 +530,32 @@ def build(
             errors.append(f"research-request issues unreadable ({err})")
         parsed, requests_invalid = parse_requests(issues)
         requests, requested_done = split_requests(parsed, theses)
+
+    if any(call_of(newest[r[0]][1]) == "PASS" for r in reopens if r[0] in newest):
+        held, held_err = read_held(portfolio_db)
+        if held_err:
+            errors.append(f"portfolio.db unreadable ({held_err}); no reopen parked")
+        if symbols is None and kind == "reopen":
+            read, _date, screen_err = read_candidates(db_path)
+            if screen_err:
+                errors.append(f"candidates unreadable ({screen_err}); no reopen parked")
+            else:
+                symbols = read
+        entries, entries_err = read_screen_entries(scorer_db)
+        if entries_err:
+            errors.append(f"scorer.db unreadable ({entries_err}); no reopen parked")
+        if not held_err and not entries_err and symbols is not None:
+            asked = {r["ticker"] for r in requested_done}
+            back = revived_on_screen(symbols, entries, newest)
+            reopens, dormant = split_reopens(reopens, newest, held, back, asked)
+            check_first = [
+                r[0]
+                for r in reopens
+                if reopen_reason(r[0], newest[r[0]][1], held, back, asked) == "screen"
+            ]
+    # A requested name whose reopen is due is answered by that run, not a link.
+    due_names = {r[0] for r in reopens}
+    requested_done = [{**r, "reopen_due": r["ticker"] in due_names} for r in requested_done]
 
     # A ticker in BOTH lists is one name, not two. That only happens when its
     # thesis file is MISNAMED (a -v2 suffix, a lowercase ticker): the index
@@ -368,6 +581,7 @@ def build(
         keep = set(ordered[:max_n])
         dropped = ordered[max_n:]
         reopens = [r for r in reopens if r[0] in keep]
+        check_first = [t for t in check_first if t in keep]
         requests = [r for r in requests if r["ticker"] in keep]
         new = [s for s in new if s in keep]
 
@@ -377,6 +591,9 @@ def build(
         "data_age": data_age,
         "new": new,
         "reopens": reopens,
+        "dormant": dormant,
+        "check_first": check_first,
+        "rolled": rolled,
         "requests": requests,
         "requested_done": requested_done,
         "requests_invalid": requests_invalid,
@@ -406,9 +623,26 @@ def format_worklist(doc: Mapping[str, Any]) -> list[str]:
 
     reopens = doc["reopens"]
     out.append("")
-    out.append(f"B. due reopens (<= today): {len(reopens)}")
+    check = set(doc.get("check_first", []))
+    count = f"{len(reopens)} ({len(check)} check-first)" if check else str(len(reopens))
+    out.append(f"B. due reopens (<= today): {count}")
+    rolled = doc.get("rolled", {})
     for ticker, due, slug, thesis_date in reopens:
-        out.append(f"    {ticker}  due {due}  {slug}  (thesis {thesis_date})")
+        mark = "  rolled" if ticker in rolled else ""
+        mark += "  check-first" if ticker in check else ""
+        out.append(f"    {ticker}  due {due}  {slug}  (thesis {thesis_date}){mark}")
+    if check:
+        out.append(
+            "    check-first = PASS back on the screen: triage it, and run it "
+            "only if the trigger FIRED."
+        )
+    dormant = doc.get("dormant", [])
+    if dormant:
+        out.append(
+            f"    + {len(dormant)} dormant (PASS, not held, not back on the screen, "
+            "not requested) -- wake when one changes:"
+        )
+        out.append("      " + ", ".join(r[0] for r in dormant))
 
     requests = doc.get("requests", [])
     out.append("")
@@ -421,6 +655,12 @@ def format_worklist(doc: Mapping[str, Any]) -> list[str]:
             out.append(f"        why: {why[:160]}{'…' if len(why) > 160 else ''}")
     done = doc.get("requested_done", [])
     for r in done:
+        if r.get("reopen_due"):
+            out.append(
+                f"    {r['ticker']}  #{r['number']}  reopen due -> researched as a B reopen; "
+                "close with the new thesis"
+            )
+            continue
         out.append(
             f"    {r['ticker']}  #{r['number']}  already researched -> close with "
             f"research/{r['ticker']}-{r['thesis_date']}.md"
@@ -452,7 +692,7 @@ def format_worklist(doc: Mapping[str, Any]) -> list[str]:
         out.append("")
         out.append(f"DROPPED by --max ({len(doc['dropped'])}): {', '.join(doc['dropped'])}")
 
-    total = len(new) + len(reopens) + len(requests)
+    total = len(new) + len(reopens) - len(check) + len(requests)
     out.append("")
     if doc["errors"]:
         # Never let a failed read read as a clean backlog: an overnight
@@ -473,7 +713,10 @@ def format_worklist(doc: Mapping[str, Any]) -> list[str]:
     elif total == 0:
         out.append("nothing to research — every worklist is empty.")
     else:
-        out.append(f"{total} name(s). NOT A RECOMMENDATION — input to research-ticker.")
+        checks = f", {len(check)} to check first" if check else ""
+        out.append(
+            f"{total} name(s) to research{checks}. NOT A RECOMMENDATION — input to research-ticker."
+        )
     if total > SWEEP_LARGE:
         out.append(
             f"LARGE SWEEP: {total} names (> {SWEEP_LARGE}). The session "
@@ -505,6 +748,8 @@ def main(argv: list[str] | None = None, now_iso: str | None = None) -> int:
     )
     p.add_argument("--db", default="data/stocks.db")
     p.add_argument("--research-dir", default="research")
+    p.add_argument("--portfolio-db", default="data/portfolio.db")
+    p.add_argument("--scorer-db", default="data/scorer.db")
     p.add_argument(
         "--kind",
         choices=("new", "reopen", "requests", "both", "all"),
@@ -525,6 +770,8 @@ def main(argv: list[str] | None = None, now_iso: str | None = None) -> int:
         args.max_n,
         now_iso=now_iso,
         repo=args.repo,
+        portfolio_db=args.portfolio_db,
+        scorer_db=args.scorer_db,
     )
     if args.json:
         print(json.dumps(doc, indent=2))

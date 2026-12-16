@@ -42,6 +42,12 @@ from tools.research.worklist import (
     THESIS_RE,
     list_theses,
     newest_verdict_lines,
+    read_held,
+    read_screen_entries,
+    read_triage,
+    reopen_is_live,
+    revived_on_screen,
+    rolled_forward,
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -561,6 +567,7 @@ _RESEARCH_COLUMNS: list[dict[str, Any]] = [
     },
     {"key": "due", "label": "Reopen", "numeric": False, "direction": None, "term": None},
     {"key": "trigger", "label": "Waiting for", "numeric": False, "direction": None, "term": None},
+    {"key": "dormant", "label": "Dormant", "numeric": False, "direction": None, "term": None},
     {
         "key": "filings_since",
         "label": "8-Ks since thesis",
@@ -664,15 +671,33 @@ def _research_calls(data_dir: str, symbols: set[str]) -> dict[str, str]:
         return {}
 
 
+def _screen_symbols(data_dir: str) -> set[str] | None:
+    """Today's candidates screen, or None when stocks.db is unreadable."""
+    try:
+        conn = ro(data_dir, "stocks.db")
+        try:
+            return {r["symbol"] for r in candidates_mod.screen(conn)}
+        finally:
+            conn.close()
+    except Exception:
+        return None
+
+
 def _research(data_dir: str, now_iso: str) -> dict[str, Any]:
     """Every researched name from research/verdicts.log, a sibling of the
     data dir: kill verdict and reopen trigger from the log, BUY/PASS call
     from scorer.db. Only the newest verdict line per ticker counts — a
     re-researched name retires its old trigger whether or not the new
     verdict sets its own, and a name whose newest line has no reopen= still
-    rows here with an empty trigger."""
-    vlog = Path(data_dir).parent / "research" / "verdicts.log"
+    rows here with an empty trigger.
+
+    A due reopen the sweep would park (worklist.reopen_is_live) is marked
+    dormant and ranks after event triggers; a blind lens parks nothing.
+    research/triage.log rolls a checked-not-fired trigger's date forward."""
+    research_dir = Path(data_dir).parent / "research"
+    vlog = research_dir / "verdicts.log"
     newest = newest_verdict_lines(vlog.read_text(encoding="utf-8").splitlines())
+    rolled = rolled_forward(newest, read_triage(research_dir))
 
     # (ticker, thesis_date, kill verdict, due date | None, slug | None)
     parsed: list[tuple[str, str, str | None, str | None, str | None]] = []
@@ -685,7 +710,8 @@ def _research(data_dir: str, now_iso: str) -> dict[str, Any]:
         elif m.group(1) == "event":
             parsed.append((ticker, thesis_date, call, None, m.group(2)))
         else:
-            parsed.append((ticker, thesis_date, call, m.group(1), m.group(2)))
+            due = rolled.get(ticker, m.group(1))
+            parsed.append((ticker, thesis_date, call, due, m.group(2)))
 
     held = _held_symbols(data_dir)
     symbols = {t for t, *_ in parsed}
@@ -695,6 +721,19 @@ def _research(data_dir: str, now_iso: str) -> dict[str, Any]:
     now_dt = datetime.fromisoformat(now_iso)
     floor = phx_date(now_dt - timedelta(days=7))
     ceiling = phx_date(now_dt + timedelta(days=7))
+    gate_held, held_err = read_held(str(Path(data_dir) / "portfolio.db"))
+    entries, entries_err = read_screen_entries(str(Path(data_dir) / "scorer.db"))
+    screen = _screen_symbols(data_dir)
+    dormant: set[str] = set()
+    if not held_err and not entries_err and screen is not None:
+        back = revived_on_screen(screen, entries, newest)
+        dormant = {
+            t
+            for t, _d, _k, when, _slug in parsed
+            if when is not None
+            and when <= today
+            and not reopen_is_live(t, newest[t][1], gate_held, back)
+        }
 
     rows = [
         {
@@ -704,6 +743,7 @@ def _research(data_dir: str, now_iso: str) -> dict[str, Any]:
             "verdict": kill,
             "due": when,
             "trigger": slug,
+            "dormant": ticker in dormant,
             "filings_since": filings.get(ticker),
             "thesis_date": thesis_date,
             "thesis_path": _thesis_path(ticker, thesis_date),
@@ -711,21 +751,27 @@ def _research(data_dir: str, now_iso: str) -> dict[str, Any]:
         for ticker, thesis_date, kill, when, slug in parsed
     ]
 
-    # Due rows (trigger on or before today) lead, oldest first; then
-    # upcoming dated; then event-shaped triggers; then names with no open
-    # trigger, newest thesis first. Ties break on ticker.
+    # Live due rows (trigger on or before today) lead, oldest first; then
+    # upcoming dated; then event-shaped triggers; then dormant due rows; then
+    # names with no open trigger, newest thesis first. Ties break on ticker.
     def _rank(r: dict[str, Any]) -> tuple[int, int, str, str]:
         due, slug = r["due"], r["trigger"]
+        if r["dormant"]:
+            return (3, 0, due, r["ticker"])
         if isinstance(due, str):
             return (0 if due <= today else 1, 0, due, r["ticker"])
         if slug is not None:
             return (2, 0, "", r["ticker"])
-        return (3, _newest_first(r["thesis_date"]), "", r["ticker"])
+        return (4, _newest_first(r["thesis_date"]), "", r["ticker"])
 
     rows.sort(key=_rank)
     dated = [when for _t, _d, _k, when, _slug in parsed if when is not None]
     events = sum(1 for _t, _d, _k, when, slug in parsed if when is None and slug is not None)
-    due_this_week = sum(1 for when in dated if floor <= when <= ceiling)
+    due_this_week = sum(
+        1
+        for t, _d, _k, when, _slug in parsed
+        if when is not None and t not in dormant and floor <= when <= ceiling
+    )
     return {
         "verdict": verdict(f"{due_this_week} due this week", "mid")
         if due_this_week
