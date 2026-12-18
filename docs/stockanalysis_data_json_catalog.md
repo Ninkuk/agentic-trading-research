@@ -200,8 +200,8 @@ The per-ticker ETF routes are only these four (`/`, `holdings/`, `dividend/`,
 Row counts drift daily (the stock universe hovers around 5,600) — read them off
 the page's `count` rather than hard-coding. The screener `__data.json` itself
 carries only the first `perPage` (20) rows (`dataIsPartial: true`) beside
-`count` and the `dataPoints` catalog; the universe comes from §4's `table`
-endpoint, minding its `resultsCount` caveat.
+`count`; the catalog comes from §4's `column-meta` and the universe from §4's
+`table` endpoint, minding its `resultsCount` caveat.
 
 ### Market movers & discovery (see §5 for the query DSL)
 
@@ -262,13 +262,12 @@ Behind the pages sits a plain-JSON API (no `devalue`, no auth, no key). All
 endpoints answer `{"status": 200, "data": …}`. Found by grepping the
 `_app/immutable/**` chunks for `/_api/`.
 
-`/stocks/screener/__data.json` carries the `dataPoints` catalog,
-`dataPointCategories` and the universe `count`, but only the first 20 rows
-(`perPage`, `dataIsPartial: true`) in the default column set
-(`s, n, marketCap, price, change, industry, volume, peRatio`).
-`catalog.fetch_catalog()` decodes that catalog + count (`type_` `s` or `e`
-only; funds are `/tools/mutf-screener/`). For rows — any rows — use the API
-below.
+`/stocks/screener/__data.json` carries the universe `count` but only the
+first 20 rows (`perPage`, `dataIsPartial: true`) in the default column set
+(`s, n, marketCap, price, change, industry, volume, peRatio`), and no catalog.
+The catalog is `column-meta` (table below). `catalog.fetch_catalog()` combines
+the two (`type_` `s` or `e` only; funds are `/tools/mutf-screener/`). For
+rows — any rows — use the API below.
 
 ### `screener/table` — the general query endpoint
 
@@ -323,6 +322,7 @@ sub-route (or from the overview's `sections[].data`, which is fiscal-years-only)
 
 | Endpoint | Returns |
 |---|---|
+| `screener/column-meta?type=stocks` | `{data:{modal, map, categories}}` — `modal` is the selectable catalog (`{id, name, cat, proOnly?}`; 359 stock, 126 ETF ids). `type` is `stocks`/`etf`, **not** `s`/`e` (`s` → 400). The site appends `v=<build hash>`, which only busts caches. Wired as `catalog.fetch_column_meta(type_)` |
 | `screener/data-points?type=s&ids=marketCap+fcf` | `{data:{data:{TICKER:{id:value}}}}` — whole universe (5,599 rows), **no ticker filter**. `ids` are `+`-joined (a URL-encoded space). Wired as `fetch.fetch_data_points(ids, type_)` |
 | `screener/data-point?type=s&id=peRatio` | Singular. `{data:{data:[[TICKER, value], …]}}` — **sparse**: rows with no value are dropped (2,985 of 5,599 for `peRatio`). Optional `&c={country}`, `&mod=variable` |
 | `market-cap/chart?symbol=AAPL` | `[[epoch_ms, marketCap], …]` back to 1998 |
