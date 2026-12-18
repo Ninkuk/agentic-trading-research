@@ -9,7 +9,7 @@ position-sizing guidance, and a point-in-time backtest of the whole thing.
 
 There is no order-placement path anywhere in this repository — the only account
 interaction is _reading_ positions and fills. The live dashboard
-(<https://ninkuk.github.io/agentic-trading-research-bot/>) is regenerated nightly at
+(<https://ninkuk.github.io/agentic-trading-research/>) is regenerated nightly at
 9:13pm Phoenix, published at 9:20pm, and marked `noindex`.
 
 ```bash
@@ -71,7 +71,7 @@ Or, by hand:
 Requires Python 3.12 and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-git clone https://github.com/Ninkuk/agentic-trading-research-bot.git && cd agentic-trading-research-bot
+git clone https://github.com/Ninkuk/agentic-trading-research.git && cd agentic-trading-research
 uv sync
 git config core.hooksPath .githooks     # lint/format/type/test gate, ~2s
 

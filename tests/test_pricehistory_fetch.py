@@ -102,5 +102,5 @@ def test_default_get_sends_descriptive_user_agent():
         return io.BytesIO(json.dumps({"data": []}).encode())
 
     assert pricehistory._default_get("SPY", urlopen=fake_urlopen) == {"data": []}
-    assert seen["ua"] == "agentic-trading-research-bot ninadk.dev@gmail.com"
+    assert seen["ua"] == "agentic-trading-research ninadk.dev@gmail.com"
     assert "/SPY/history" in seen["url"]

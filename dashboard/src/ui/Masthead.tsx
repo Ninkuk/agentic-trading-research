@@ -55,7 +55,7 @@ export function Masthead({ editionDate, snapshotNumber, leading }: MastheadProps
         {/* h1, not p: the main page's only top-level heading — the strand and
             section h2s below need something to hang off for AT users. */}
         <h1 className="text-xl leading-tight font-semibold tracking-tight">
-          Agentic Trading Research Bot
+          Agentic Trading Research
         </h1>
         <p className="text-muted-foreground m-0 text-sm">
           A nightly digest of research notes; nothing here is investment advice

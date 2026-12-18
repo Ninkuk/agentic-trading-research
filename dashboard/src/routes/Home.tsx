@@ -279,7 +279,7 @@ function ReadChapter({ doc, night }: { doc: DashboardDoc; night: LastNight }) {
       </Prose>
       {runs.length > 0 ? (
         <Terminal
-          username="~/agentic-trading-research-bot"
+          username="~/agentic-trading-research"
           commands={terminalScript(runs).commands}
           outputs={terminalScript(runs).outputs}
           typingSpeed={28}

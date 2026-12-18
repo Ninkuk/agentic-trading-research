@@ -3,4 +3,4 @@
 // only — never an absolute URL — so the client owns this join). Verified
 // against `_REPO_URL` in deploy/launchd/dashboard_lib/sections.py:70 —
 // capital N in "Ninkuk".
-export const REPO_URL = "https://github.com/Ninkuk/agentic-trading-research-bot";
+export const REPO_URL = "https://github.com/Ninkuk/agentic-trading-research";

@@ -140,7 +140,7 @@ test("the story has one chapter per step of the run, with last night's output", 
   expect(screen.queryByText(/composite snapshot|scorer snapshot|done: \d+ ok/)).not.toBeInTheDocument();
   // The terminal replays the read jobs' real commands (typed once in view;
   // jsdom never scrolls, so the title bar is what renders).
-  expect(screen.getByText("~/agentic-trading-research-bot — last night")).toBeInTheDocument();
+  expect(screen.getByText("~/agentic-trading-research — last night")).toBeInTheDocument();
 });
 
 test("the morning deals the newest write-ups onto a pass pile and a buy pile", () => {

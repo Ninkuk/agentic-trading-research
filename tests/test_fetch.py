@@ -40,4 +40,4 @@ def test_fetch_data_points_sends_descriptive_user_agent():
 
     out = fetch_data_points(["price"], "e", urlopen=fake_urlopen)
     assert out == {"SPY": {"price": 1.0}}
-    assert seen["ua"] == "agentic-trading-research-bot ninadk.dev@gmail.com"
+    assert seen["ua"] == "agentic-trading-research ninadk.dev@gmail.com"

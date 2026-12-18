@@ -30,7 +30,7 @@ test("renders all four blocks for a fixture ticker with signals, verdicts, fills
   const thesisLink = screen.getByRole("link", { name: "thesis" });
   expect(thesisLink).toHaveAttribute(
     "href",
-    "https://github.com/Ninkuk/agentic-trading-research-bot/blob/main/research/AAPL-2026-06-15.md",
+    "https://github.com/Ninkuk/agentic-trading-research/blob/main/research/AAPL-2026-06-15.md",
   );
 
   // journal fills + position card

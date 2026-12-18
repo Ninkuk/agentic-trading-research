@@ -1,6 +1,6 @@
-# Agentic Trading Research Bot
+# Agentic Trading Research
 
-[![CI](https://github.com/Ninkuk/agentic-trading-research-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/Ninkuk/agentic-trading-research-bot/actions/workflows/ci.yml)
+[![CI](https://github.com/Ninkuk/agentic-trading-research/actions/workflows/ci.yml/badge.svg)](https://github.com/Ninkuk/agentic-trading-research/actions/workflows/ci.yml)
 
 **A research assistant for the stock market.**
 
@@ -22,7 +22,7 @@ allowed to act on it.
 
 The nightly summary is published as a small website:
 
-**<https://ninkuk.github.io/agentic-trading-research-bot/>**
+**<https://ninkuk.github.io/agentic-trading-research/>**
 
 It's a small React app that reads a plain-data snapshot (`reports/data.json`,
 regenerated every evening around 9pm Phoenix time, and again within minutes of
@@ -91,8 +91,8 @@ commands install what's needed, fetch a first round of data, and show you a
 real result within a couple of minutes:
 
 ```bash
-git clone https://github.com/Ninkuk/agentic-trading-research-bot.git
-cd agentic-trading-research-bot && ./setup.sh
+git clone https://github.com/Ninkuk/agentic-trading-research.git
+cd agentic-trading-research && ./setup.sh
 ```
 
 The setup asks before changing anything on your machine, and free API keys
