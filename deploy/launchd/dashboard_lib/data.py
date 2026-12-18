@@ -794,6 +794,7 @@ def _newest_first(iso_date: str) -> int:
 _HEALTH_COLUMNS: list[dict[str, Any]] = [
     {"key": "kind", "label": "Kind", "numeric": False, "direction": None, "term": None},
     {"key": "target", "label": "Job / DB", "numeric": False, "direction": None, "term": None},
+    {"key": "when", "label": "When", "numeric": False, "direction": None, "term": None},
     {"key": "detail", "label": "Detail", "numeric": False, "direction": None, "term": None},
 ]
 

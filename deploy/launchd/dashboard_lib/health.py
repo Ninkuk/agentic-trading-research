@@ -12,6 +12,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from sources.common.clock import PHOENIX_UTC_OFFSET
 from sources.common.dbattach import connect_ro
 
 PREFIX = "com.tradingbot."
@@ -97,6 +98,17 @@ EMPTY_OK = {
 }
 
 
+def _when(ts: dt.datetime | None) -> str | None:
+    """A problem row's `when`: Phoenix wall time as `YYYY-MM-DD HH:MM`, so the
+    column sorts as text; the dashboard renders it human-readable. Naive input
+    is already Phoenix (log stamps); aware input is converted."""
+    if ts is None:
+        return None
+    if ts.tzinfo is not None:
+        ts = ts.astimezone(dt.UTC) - PHOENIX_UTC_OFFSET
+    return f"{ts:%Y-%m-%d %H:%M}"
+
+
 def job_exit_codes():
     """{job-name: launchctl's last-exit-status column}.
 
@@ -160,9 +172,19 @@ def last_progress(path):
     returns is the CURRENT STEP's, not the whole run's, so the hung-job tier
     budgets a stuck step, not total runtime.
     """
+    return _newest_stamp(path, ("start:", "step:"))
+
+
+def last_end(path):
+    """Timestamp of the most recent `end:` line (naive Phoenix), or None:
+    when the run that set launchctl's exit code finished."""
+    return _newest_stamp(path, ("end:",))
+
+
+def _newest_stamp(path, needles):
     newest = None
     for line in path.read_text(errors="replace").splitlines():
-        if "start:" not in line and "step:" not in line:
+        if not any(n in line for n in needles):
             continue
         m = _TS.match(line)
         if not m:
@@ -176,16 +198,19 @@ def last_progress(path):
     return newest
 
 
-def scan_log(path: Path, since: dt.datetime) -> tuple[int, dict[str, int]]:
-    """(runs_started, {marker: line count}) within the window. Counts only
+def scan_log(path: Path, since: dt.datetime) -> tuple[int, dict[str, int], dict[str, dt.datetime]]:
+    """(runs_started, {marker: line count}, {marker: newest stamp}) within
+    the window. Counts only
     `start:` lines as a run (env.sh step_start emits `step:` for sub-steps,
     which must not inflate the headline). Untimestamped lines (tracebacks)
-    inherit the in-window state of the last timestamped line. Returns marker
-    COUNTS, never the lines themselves: this feeds a payload published to
+    inherit the in-window state and the stamp of the last timestamped line.
+    Returns marker COUNTS and stamps, never the lines themselves: this feeds a payload published to
     public gh-pages, and a log line can carry anything a subprocess printed."""
     runs = 0
     markers: dict[str, int] = {}
+    seen: dict[str, dt.datetime] = {}
     in_window = False
+    ts = None
     for line in path.read_text(errors="replace").splitlines():
         m = _TS.match(line)
         if m:
@@ -203,11 +228,15 @@ def scan_log(path: Path, since: dt.datetime) -> tuple[int, dict[str, int]]:
         for marker in BAD_MARKERS:
             if marker in line:  # first match only: one line = one finding
                 markers[marker] = markers.get(marker, 0) + 1
+                if ts is not None:
+                    seen[marker] = ts
                 break
-    return runs, markers
+    return runs, markers, seen
 
 
-def hung_jobs(running: set[str], now_local: dt.datetime, logs_dir: Path) -> list[dict[str, str]]:
+def hung_jobs(
+    running: set[str], now_local: dt.datetime, logs_dir: Path
+) -> list[dict[str, str | None]]:
     """[problem dicts] for jobs in `running` that have been running past their limit.
 
     `running` is a set of job names currently running (see running_jobs()).
@@ -225,7 +254,7 @@ def hung_jobs(running: set[str], now_local: dt.datetime, logs_dir: Path) -> list
 
     Detection only: never kills or restarts anything.
     """
-    problems = []
+    problems: list[dict[str, str | None]] = []
     for job in sorted(running):
         if f"{job}.log" == SELF_LOG:
             continue
@@ -237,6 +266,7 @@ def hung_jobs(running: set[str], now_local: dt.datetime, logs_dir: Path) -> list
                         "kind": "hung",
                         "target": job,
                         "detail": "running with no log — start time unknown",
+                        "when": None,
                     }
                 )
                 continue
@@ -247,13 +277,19 @@ def hung_jobs(running: set[str], now_local: dt.datetime, logs_dir: Path) -> list
                         "kind": "hung",
                         "target": job,
                         "detail": "running with an unparseable log — start time unknown",
+                        "when": None,
                     }
                 )
                 continue
             minutes = (now_local - started).total_seconds() / 60
         except Exception as e:
             problems.append(
-                {"kind": "hung", "target": job, "detail": f"hang check failed ({type(e).__name__})"}
+                {
+                    "kind": "hung",
+                    "target": job,
+                    "detail": f"hang check failed ({type(e).__name__})",
+                    "when": None,
+                }
             )
             continue
         limit = HUNG_SLOW_MIN if job in SLOW_JOBS else HUNG_DEFAULT_MIN
@@ -263,13 +299,14 @@ def hung_jobs(running: set[str], now_local: dt.datetime, logs_dir: Path) -> list
                     "kind": "hung",
                     "target": job,
                     "detail": f"running {int(minutes)}min (limit {limit}min) — possible hang",
+                    "when": _when(started),
                 }
             )
     return problems
 
 
-def stale_dbs(now_utc: dt.datetime, data_dir: Path) -> list[dict[str, str]]:
-    problems = []
+def stale_dbs(now_utc: dt.datetime, data_dir: Path) -> list[dict[str, str | None]]:
+    problems: list[dict[str, str | None]] = []
     for db in sorted(data_dir.glob("*.db")):
         try:
             with connect_ro(str(db)) as conn:
@@ -277,7 +314,9 @@ def stale_dbs(now_utc: dt.datetime, data_dir: Path) -> list[dict[str, str]]:
         except sqlite3.Error:
             continue  # not a snapshots-bearing DB; not ours to judge
         if latest is None:
-            problems.append({"kind": "stale", "target": db.name, "detail": "no snapshots"})
+            problems.append(
+                {"kind": "stale", "target": db.name, "detail": "no snapshots", "when": None}
+            )
             continue
         try:
             captured = dt.datetime.fromisoformat(latest)
@@ -286,7 +325,12 @@ def stale_dbs(now_utc: dt.datetime, data_dir: Path) -> list[dict[str, str]]:
             age = now_utc - captured
         except (ValueError, TypeError):
             problems.append(
-                {"kind": "stale", "target": db.name, "detail": "unparseable captured_at"}
+                {
+                    "kind": "stale",
+                    "target": db.name,
+                    "detail": "unparseable captured_at",
+                    "when": None,
+                }
             )
             continue
         limit = MAX_AGE_DAYS.get(db.name, DEFAULT_MAX_AGE_DAYS)
@@ -296,6 +340,7 @@ def stale_dbs(now_utc: dt.datetime, data_dir: Path) -> list[dict[str, str]]:
                     "kind": "stale",
                     "target": db.name,
                     "detail": f"{age.days}d old (limit {limit}d)",
+                    "when": _when(captured),
                 }
             )
         col = ROW_COUNT_COL.get(db.name)
@@ -313,6 +358,7 @@ def stale_dbs(now_utc: dt.datetime, data_dir: Path) -> list[dict[str, str]]:
                         "kind": "empty",
                         "target": db.name,
                         "detail": "newest snapshot has 0 rows (empty fetch?)",
+                        "when": _when(captured),
                     }
                 )
     return problems
@@ -440,9 +486,11 @@ def build_health(
     """The three health layers as one structured payload. `now_local` is
     NAIVE Phoenix time (wrapper logs are stamped by bash `date`); `now_utc`
     is aware -- snapshot timestamps are stored UTC. Problems carry only
-    code-formatted strings (job/db names, counts, limits) -- never raw log
-    content; this document is published to public gh-pages."""
-    problems: list[dict[str, str]] = []
+    code-formatted strings (job/db names, counts, limits, stamps) -- never
+    raw log content; this document is published to public gh-pages. `when`
+    is the finding's own moment: the failed run's end, a hung job's last
+    progress, the newest marker line, the newest snapshot."""
+    problems: list[dict[str, str | None]] = []
     since = now_local - dt.timedelta(hours=24)
 
     codes = job_exit_codes()
@@ -456,7 +504,15 @@ def build_health(
         progress = last_progress(log) if log.exists() else None
         if log.exists() and progress is not None and progress < since:
             continue
-        problems.append({"kind": "exit", "target": job, "detail": f"last exit {code}"})
+        ended = last_end(log) if log.exists() else None
+        problems.append(
+            {
+                "kind": "exit",
+                "target": job,
+                "detail": f"last exit {code}",
+                "when": _when(ended or progress),
+            }
+        )
 
     problems.extend(hung_jobs(running_jobs(), now_local, logs_dir))
 
@@ -465,20 +521,30 @@ def build_health(
         if log.name == SELF_LOG:  # the dashboard job is running as it builds this
             continue
         try:
-            runs, markers = scan_log(log, since)
+            runs, markers, seen = scan_log(log, since)
         except Exception as e:
             # A degenerate entry (directory, unreadable permissions, a log
             # rotated out from under us) must not blank every other finding
             # -- report it and keep going, same idiom as hung_jobs.
             problems.append(
-                {"kind": "log", "target": log.stem, "detail": f"scan failed ({type(e).__name__})"}
+                {
+                    "kind": "log",
+                    "target": log.stem,
+                    "detail": f"scan failed ({type(e).__name__})",
+                    "when": None,
+                }
             )
             continue
         total_runs += runs
         for marker, count in sorted(markers.items()):
             noun = "line" if count == 1 else "lines"
             problems.append(
-                {"kind": "log", "target": log.stem, "detail": f"{count} {marker} {noun} in 24h"}
+                {
+                    "kind": "log",
+                    "target": log.stem,
+                    "detail": f"{count} {marker} {noun} in 24h",
+                    "when": _when(seen.get(marker)),
+                }
             )
 
     problems.extend(stale_dbs(now_utc, data_dir))

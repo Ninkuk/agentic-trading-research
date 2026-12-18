@@ -22,8 +22,31 @@ interface SectionComponentProps {
   id?: string;
 }
 
+// `when` arrives as Phoenix wall time, `YYYY-MM-DD HH:MM` (sortable as
+// text). It is read as UTC and formatted in UTC so the reader's own zone
+// never shifts it.
+const WHEN = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/;
+const WHEN_FORMAT = new Intl.DateTimeFormat("en-US", {
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZone: "UTC",
+});
+
+function formatWhen(value: string): string {
+  const m = WHEN.exec(value);
+  if (!m) return value;
+  const [y, mo, d, h, mi] = m.slice(1).map(Number);
+  // ICU separates the day period with a narrow no-break space.
+  return WHEN_FORMAT.format(new Date(Date.UTC(y, mo - 1, d, h, mi))).replace(/\u202f/g, " ");
+}
+
 function healthCell(row: Row, col: Column) {
-  return formatCell(row[col.key]);
+  const value = row[col.key];
+  if (col.key === "when" && typeof value === "string") return formatWhen(value);
+  return formatCell(value);
 }
 
 export function Health({ sec, glossary }: SectionComponentProps) {

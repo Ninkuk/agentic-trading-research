@@ -14,6 +14,12 @@ test("unhealthy fixture section renders tiles and both problem rows", () => {
   expect(screen.getByText("cboe-stats")).toBeInTheDocument();
 });
 
+test("when renders as a readable Phoenix wall time, unshifted by the reader's zone", () => {
+  render(<Health sec={doc.sections["health"]} glossary={doc.glossary} />);
+  expect(screen.getByText("Wed, Jul 22, 6:00 PM")).toBeInTheDocument();
+  expect(screen.getByText("Sun, Jul 12, 1:05 PM")).toBeInTheDocument();
+});
+
 test("healthy section (empty rows) shows the all-clear line, not a table", () => {
   const sec = {
     ...doc.sections["health"],

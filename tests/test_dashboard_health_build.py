@@ -48,6 +48,18 @@ def test_nonzero_exit_with_recent_log_is_reported(tmp_path, monkeypatch):
     assert len(result["problems"]) == 1
     assert result["problems"][0]["kind"] == "exit"
     assert result["problems"][0]["detail"] == "last exit 1"
+    assert result["problems"][0]["when"] == "2026-07-22 20:13"
+
+
+def test_exit_row_is_stamped_at_the_run_end(tmp_path, monkeypatch):
+    logs = tmp_path / "logs"
+    logs.mkdir(exist_ok=True)
+    _log(
+        logs / "edgar.log",
+        ["[2026-07-22 20:13:00] start: edgar", "[2026-07-22 20:31:07] end: edgar (1087s, exit 1)"],
+    )
+    result = _build(tmp_path, monkeypatch, codes={"edgar": 1})
+    assert result["problems"][0]["when"] == "2026-07-22 20:31"
 
 
 def test_weekend_echo_is_suppressed(tmp_path, monkeypatch):
@@ -93,7 +105,12 @@ def test_marker_findings_are_counts(tmp_path, monkeypatch):
     )
     result = _build(tmp_path, monkeypatch)
     assert result["problems"] == [
-        {"kind": "log", "target": "cboe_stats", "detail": "2 FAILED lines in 24h"}
+        {
+            "kind": "log",
+            "target": "cboe_stats",
+            "detail": "2 FAILED lines in 24h",
+            "when": "2026-07-22 21:08",
+        }
     ]
 
 

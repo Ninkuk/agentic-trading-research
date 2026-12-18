@@ -97,3 +97,15 @@ def test_missing_count_column_does_not_crash(tmp_path, monkeypatch, now):
     result = health.stale_dbs(now, tmp_path)
 
     assert not any(p["kind"] == "empty" for p in result)
+
+
+def test_db_rows_are_stamped_in_phoenix_time(tmp_path, monkeypatch):
+    # 04:12 UTC is 21:12 the PREVIOUS day in Phoenix.
+    captured = "2026-07-08T04:12:00+00:00"
+    _make_snapshots_db(tmp_path / "fake.db", captured, "row_count", 0)
+    monkeypatch.setattr(health, "ROW_COUNT_COL", {"fake.db": "row_count"})
+    monkeypatch.setattr(health, "EMPTY_OK", set())
+
+    result = health.stale_dbs(health.dt.datetime.fromisoformat(captured), tmp_path)
+
+    assert [p["when"] for p in result] == ["2026-07-07 21:12"]

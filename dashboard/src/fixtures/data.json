@@ -2745,6 +2745,13 @@
           "term": null
         },
         {
+          "key": "when",
+          "label": "When",
+          "numeric": false,
+          "direction": null,
+          "term": null
+        },
+        {
           "key": "detail",
           "label": "Detail",
           "numeric": false,
@@ -2756,11 +2763,13 @@
         {
           "kind": "stale",
           "target": "cftc.db",
+          "when": "2026-07-12 13:05",
           "detail": "10d old (limit 9d)"
         },
         {
           "kind": "log",
           "target": "cboe-stats",
+          "when": "2026-07-22 18:00",
           "detail": "2 FAILED lines in 24h"
         }
       ],

@@ -48,7 +48,8 @@ def test_problem_rows_are_structured(tmp_path, monkeypatch):
     body = data._health(str(data_dir), NOW)
 
     assert len(body["rows"]) == 1
-    assert set(body["rows"][0]) == {"kind", "target", "detail"}
+    assert set(body["rows"][0]) == {"kind", "target", "detail", "when"}
+    assert body["rows"][0]["when"] == "2026-07-22 18:00"
 
 
 def test_secret_in_log_never_reaches_payload(tmp_path, monkeypatch):

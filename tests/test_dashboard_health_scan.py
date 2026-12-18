@@ -19,9 +19,24 @@ def test_marker_lines_become_counts(tmp_path):
         "[2026-07-22 18:00:09] FAILED: step two\n"
         "[2026-07-22 18:00:12] Error: something\n"
     )
-    runs, markers = health.scan_log(log, SINCE)
+    runs, markers, _seen = health.scan_log(log, SINCE)
     assert runs == 1
     assert markers == {"FAILED": 2, "Error:": 1}
+
+
+def test_each_marker_carries_its_newest_stamp(tmp_path):
+    log = tmp_path / "fred.log"
+    log.write_text(
+        "[2026-07-22 18:00:05] FAILED: step one\n"
+        "[2026-07-22 18:00:09] FAILED: step two\n"
+        "[2026-07-22 19:30:00] start: fred\n"
+        "Traceback (most recent call last):\n"
+    )
+    _runs, _markers, seen = health.scan_log(log, SINCE)
+    assert seen == {
+        "FAILED": health.dt.datetime(2026, 7, 22, 18, 0, 9),
+        "Traceback": health.dt.datetime(2026, 7, 22, 19, 30, 0),
+    }
 
 
 def test_headless_json_result_lines_are_not_markers(tmp_path):
@@ -32,7 +47,7 @@ def test_headless_json_result_lines_are_not_markers(tmp_path):
         '{"is_error":false,"result":"no STALE marker yet; Error: none; FAILED: 0"}\n'
         "[2026-07-22 18:00:09] STALE: no journal run in the last 2h\n"
     )
-    runs, markers = health.scan_log(log, SINCE)
+    runs, markers, _seen = health.scan_log(log, SINCE)
     assert runs == 1
     assert markers == {"STALE": 1}
 
@@ -41,20 +56,20 @@ def test_raw_log_content_never_appears_in_output(tmp_path):
     secret = "https://api.example.com/v1?api_key=SHOULD-NEVER-LEAK"
     log = tmp_path / "fred.log"
     log.write_text(f"[2026-07-22 18:00:05] FAILED: {secret}\n")
-    runs, markers = health.scan_log(log, SINCE)
+    runs, markers, _seen = health.scan_log(log, SINCE)
     assert secret not in repr((runs, markers))
 
 
 def test_out_of_window_markers_are_not_counted(tmp_path):
     log = tmp_path / "fred.log"
     log.write_text("[2026-07-01 18:00:05] FAILED: old\n")
-    assert health.scan_log(log, SINCE) == (0, {})
+    assert health.scan_log(log, SINCE) == (0, {}, {})
 
 
 def test_untimestamped_lines_inherit_window_state(tmp_path):
     log = tmp_path / "fred.log"
     log.write_text("[2026-07-22 18:00:01] start: fred\nTraceback (most recent call last):\n")
-    runs, markers = health.scan_log(log, SINCE)
+    runs, markers, _seen = health.scan_log(log, SINCE)
     assert markers == {"Traceback": 1}
 
 

@@ -104,7 +104,12 @@ def test_directory_shaped_log_produces_a_visible_failure_not_a_crash(tmp_path):
     (tmp_path / "ghostjob.log").mkdir()
     out = health.hung_jobs({"ghostjob"}, NOW, tmp_path)
     assert out == [
-        {"kind": "hung", "target": "ghostjob", "detail": "hang check failed (IsADirectoryError)"}
+        {
+            "kind": "hung",
+            "target": "ghostjob",
+            "detail": "hang check failed (IsADirectoryError)",
+            "when": None,
+        }
     ]
 
 
