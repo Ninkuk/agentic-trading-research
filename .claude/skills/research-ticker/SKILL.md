@@ -518,7 +518,8 @@ scratchpad:
                    "expectation": "<one line: what is priced, what revises it>"}]}
 
 `verdict` answers only the writeup's §1 OWNERSHIP call — would I own this at
-today's price? — `buy` if yes, `pass` otherwise. It is orthogonal to the
+today's price? — `buy` if yes, `pass` otherwise, and must match the ledger
+line's `call=`. It is orthogonal to the
 kill-thesis SOUND/FLAWED/UNPROVEN label required by the Output section: that
 label grades the thesis's robustness, not its direction, so a FLAWED or
 UNPROVEN thesis can still log `buy` if §1 concludes ownership, and a SOUND

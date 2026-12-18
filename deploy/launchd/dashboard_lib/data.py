@@ -647,9 +647,8 @@ def _held_symbols(data_dir: str) -> set[str]:
 
 def _research_calls(data_dir: str, symbols: set[str]) -> dict[str, str]:
     """{symbol: "BUY"|"PASS"} from scorer.db research_verdicts, newest
-    verdict_date per symbol. The ownership call is journaled here by the
-    research-ticker skill; verdicts.log carries it only as a trailing
-    parenthetical on recent lines, so the DB is the one complete source.
+    verdict_date per symbol. The research-ticker skill journals the graded
+    call here; verdicts.log's `call=` mirrors it for readers without the DB.
     TOTAL: a missing/unreadable scorer.db yields no calls, never an error."""
     if not symbols:
         return {}

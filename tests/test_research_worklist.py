@@ -271,6 +271,17 @@ def test_split_requests_separates_already_researched_names():
     assert [(r["ticker"], r["thesis_date"]) for r in done] == [("AAPL", "2026-07-10")]
 
 
+def test_call_field_keeps_label_position_and_reopen_parsing():
+    """The dashboard reads the label as the third field and the sweep finds
+    reopen= by regex, so call= must sit after the label."""
+    line = "2026-07-27 NICE UNPROVEN call=BUY conditions=5 reopen=2026-08-05:q2-print (BUY at $1)"
+    newest = worklist.newest_verdict_lines([line])
+    assert newest["NICE"][1].split()[2] == "UNPROVEN"
+    assert worklist.due_reopens(newest, "2026-08-10") == [
+        ("NICE", "2026-08-05", "q2-print", "2026-07-27")
+    ]
+
+
 # --- relevance gate: a due PASS reopen dispatches only while the name matters --
 
 

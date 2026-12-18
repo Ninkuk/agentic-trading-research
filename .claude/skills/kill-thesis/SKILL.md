@@ -226,8 +226,11 @@ per `.claude/skills/research-ticker/references/thesis-template.md`. Not an
 appendix, not a footer, not inside §1/§6/§7 — one fixed home.
 
 Finally, append one line to `research/verdicts.log` (create it if absent):
-`<YYYY-MM-DD> <TICKER or slug> <VERDICT> conditions=<n> refuted=<n> unknown=<n> pending=<n> not_obtained=<n> [reopen=<YYYY-MM-DD|event>:<slug>]`
+`<YYYY-MM-DD> <TICKER or slug> <VERDICT> [call=<BUY|PASS>] conditions=<n> refuted=<n> unknown=<n> pending=<n> not_obtained=<n> [reopen=<YYYY-MM-DD|event>:<slug>]`
 — the ledger that makes verdict drift measurable (see the design note below).
+`call=` is the thesis's final §1 ownership call, written immediately after
+`<VERDICT>`, whose third-field position parsers depend on; omit it only when
+no ownership call exists (an outside thesis attacked standalone).
 `unknown=` counts load-bearing UNKNOWN only; `pending=` and `not_obtained=`
 are their own counts (lines written before 2026-09-10 lack both and read as
 zero). For every NOT OBTAINED, also append one line to `research/gaps.log`:
