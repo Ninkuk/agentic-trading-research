@@ -8,17 +8,35 @@ export PATH="$HOME/.local/bin:$HOME/.claude/local:/opt/homebrew/bin:/usr/local/b
 # binary at one fixed path, Anthropic signature intact, so a single grant
 # satisfies every version. Refreshed by rename, never in place: a running
 # copy keeps its inode.
+# A bundled install (claude.app) seals Info.plist into the signature: the
+# whole bundle is copied, because the executable alone is SIGKILLed at launch.
 claude_stable() {
-    local stable="$HOME/.local/share/claude/versions/stable" target ver
-    target=$(readlink "$HOME/.local/bin/claude" 2>/dev/null) || return 0
-    [ -f "$target" ] || return 0
-    ver="${target##*/}"
+    local stable="$HOME/.local/share/claude/versions/stable" link target ver
+    link=$(readlink "$HOME/.local/bin/claude" 2>/dev/null) || return 0
+    [ -f "$link" ] || return 0
+    ver="${link##*/}"
+    target=$(realpath "$link" 2>/dev/null) || return 0
     mkdir -p "$stable"
+    # A bare copy of a bundled install is stale whatever its version file says.
+    case "$target" in
+    */claude.app/Contents/MacOS/claude) [ -d "$stable/claude.app" ] || rm -f "$stable/version" ;;
+    esac
     if [ ! -x "$stable/claude" ] || [ "$(cat "$stable/version" 2>/dev/null)" != "$ver" ]; then
-        cp "$target" "$stable/claude.new" && mv -f "$stable/claude.new" "$stable/claude" \
-            && echo "$ver" >"$stable/version"
+        rm -rf "$stable/claude.new" "$stable/claude.app.new" "$stable/claude.app.old"
+        case "$target" in
+        */claude.app/Contents/MacOS/claude)
+            cp -R "${target%/Contents/MacOS/claude}" "$stable/claude.app.new" \
+                && ln -s claude.app/Contents/MacOS/claude "$stable/claude.new" || return 0
+            [ ! -d "$stable/claude.app" ] || mv "$stable/claude.app" "$stable/claude.app.old"
+            mv "$stable/claude.app.new" "$stable/claude.app" ;;
+        *)
+            cp "$target" "$stable/claude.new" || return 0
+            [ ! -d "$stable/claude.app" ] || mv "$stable/claude.app" "$stable/claude.app.old" ;;
+        esac
+        mv -f "$stable/claude.new" "$stable/claude" && echo "$ver" >"$stable/version"
+        rm -rf "$stable/claude.app.old"
     fi
-    export PATH="$stable:$PATH"
+    [ -x "$stable/claude" ] && export PATH="$stable:$PATH"
 }
 claude_stable
 # The shipped binary's hardened runtime refuses lldb, so wedge_autopsy can only

@@ -106,7 +106,10 @@ summer open (6:30am Phoenix).
 - **Headless startup probe, debug logs, autopsy**: the three `claude -p` slots
   (`order-execution`, `portfolio`, `journal`) run the shipped binary from one
   fixed path, `~/.local/share/claude/versions/stable/claude` (`env.sh`
-  refreshes it from `~/.local/bin/claude` on every job start). macOS keys a
+  refreshes it from `~/.local/bin/claude` on every job start; for a bundled
+  install it is a symlink into a full copy of `claude.app` beside it, because
+  the executable copied out of its bundle fails its signature check and is
+  SIGKILLed at launch). macOS keys a
   command-line binary's Desktop/Documents/Downloads grant on its executable
   path, and the native installer puts every version at a new one: the first
   headless run of each version opened a remembered Desktop project's `.git`,

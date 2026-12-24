@@ -436,6 +436,33 @@ def test_env_sh_runs_claude_from_one_fixed_path_across_versions(tmp_path):
     assert not (stable / "claude.new").exists()
 
 
+def test_env_sh_copies_the_whole_app_bundle_not_the_bare_executable(tmp_path):
+    """A bundled install seals Info.plist into the signature: the executable
+    copied out alone is SIGKILLed at launch, so the fixed path must hold the
+    whole claude.app -- including when it replaces a bare-binary copy."""
+    script, stable = _stable_copy_script(tmp_path, "9.9.9")
+    subprocess.run(["bash", str(script)], capture_output=True, text=True, timeout=30)
+
+    # 9.9.9 twice: a bare copy already stamped with the bundled version is stale.
+    for version in ("9.9.9", "9.9.10"):
+        script, _ = _stable_copy_script(tmp_path, version)
+        versions = stable.parent
+        macos = versions / "bundles" / f"{version}@abc" / "claude.app" / "Contents" / "MacOS"
+        macos.mkdir(parents=True)
+        (macos.parent / "Info.plist").write_text(version)
+        (versions / version).rename(macos / "claude")
+        (versions / version).symlink_to(f"bundles/{version}@abc/claude.app/Contents/MacOS/claude")
+
+        out = subprocess.run(["bash", str(script)], capture_output=True, text=True, timeout=30)
+        assert f"resolved={stable / 'claude'}" in out.stdout, out.stdout + out.stderr
+        assert f"runs={version}" in out.stdout, out.stdout + out.stderr
+        assert (stable / "claude.app" / "Contents" / "Info.plist").read_text() == version
+        assert (stable / "claude").resolve() == (
+            stable / "claude.app" / "Contents" / "MacOS" / "claude"
+        )
+        assert sorted(p.name for p in stable.iterdir()) == ["claude", "claude.app", "version"]
+
+
 def test_env_sh_exit_trap_emits_exactly_one_end_line_with_the_real_exit_code(tmp_path):
     """env.sh's EXIT trap must fire exactly once and log the ACTUAL exit
     code, even when `set -e` aborts the script on a failing command -- this
