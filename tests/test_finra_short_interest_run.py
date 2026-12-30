@@ -1,7 +1,12 @@
 # tests/test_finra_short_interest_run.py
 from datetime import UTC, datetime
 
+import pytest
+
+from sources.common.parse import FeedFormatError
 from sources.screeners.finra_short_interest import db
+from sources.screeners.finra_short_interest import db as drift_db
+from sources.screeners.finra_short_interest import run as drift_run
 from sources.screeners.finra_short_interest import run as run_mod
 
 NOW = "2024-08-15T00:00:00+00:00"
@@ -157,3 +162,26 @@ def test_run_keep_days_prunes_old_snapshots(tmp_path):
         ]
         == 0
     )
+
+
+def test_format_drift_fails_the_run_and_records_nothing(tmp_path):
+    dbp = str(tmp_path / "drift.db")
+
+    def drifted(_date):
+        raise FeedFormatError("changed")
+
+    with pytest.raises(FeedFormatError):
+        drift_run.run(
+            dbp, start="2026-06-30", fetch_settlement=drifted, now_iso="2026-07-02T01:00:00+00:00"
+        )
+    conn = drift_db.connect(dbp)
+    assert conn.execute("SELECT COUNT(*) FROM settlements").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0] == 1
+
+
+def test_empty_stored_file_is_fetched_again(tmp_path):
+    conn = drift_db.connect(str(tmp_path / "e.db"))
+    drift_db.ensure_schema(conn)
+    drift_db.record_settlement(conn, "2026-06-15", "2026-07-01T00:00:00+00:00", 0)
+    drift_db.record_settlement(conn, "2026-06-30", "2026-07-01T00:00:00+00:00", 5)
+    assert drift_db.stored_settlements(conn) == ["2026-06-30"]

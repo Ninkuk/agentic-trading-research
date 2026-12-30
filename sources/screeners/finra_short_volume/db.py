@@ -173,8 +173,8 @@ def write_snapshot(conn, captured_at: str, day_count: int, row_count: int) -> in
 
 
 def stored_days(conn) -> list:
-    """All ingested dates, sorted ascending (ISO dates sort chronologically)."""
-    return [r[0] for r in conn.execute("SELECT date FROM days ORDER BY date")]
+    """All dates ingested with rows, sorted ascending (ISO dates sort chronologically)."""
+    return [r[0] for r in conn.execute("SELECT date FROM days WHERE row_count > 0 ORDER BY date")]
 
 
 def prune(conn, keep_days: int, now_iso: str) -> int:

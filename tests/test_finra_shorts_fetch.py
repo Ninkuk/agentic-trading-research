@@ -3,6 +3,8 @@ import urllib.error
 
 import pytest
 
+from sources.common.parse import FeedFormatError
+from sources.screeners.finra_short_volume import fetch as short_volume_fetch
 from sources.screeners.finra_short_volume.fetch import (
     _http_get,
     day_url,
@@ -111,3 +113,16 @@ def test_http_get_does_not_retry_on_403():
     with pytest.raises(urllib.error.HTTPError) as excinfo:
         _http_get("http://x", opener=opener)
     assert excinfo.value.code == 403
+
+
+def test_parse_file_keeps_fractional_share_volumes():
+    text = "Date|Symbol|ShortVolume|ShortExemptVolume|TotalVolume|Market\n20261229|A|100.6|2.4|400.2|B,Q,N\n"
+    (row,) = short_volume_fetch.parse_file(text)
+    assert (row["short_volume"], row["short_exempt_volume"], row["total_volume"]) == (101, 2, 400)
+    assert row["short_ratio"] == pytest.approx(100.6 / 400.2)
+
+
+def test_fetch_day_raises_when_most_lines_do_not_parse():
+    text = "header\n" + "20261229|A|n/a|0|n/a|Q\n" * 100
+    with pytest.raises(FeedFormatError):
+        short_volume_fetch.fetch_day("2026-12-29", get=lambda url, opener=None: text)

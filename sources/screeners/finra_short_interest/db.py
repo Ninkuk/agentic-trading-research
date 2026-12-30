@@ -177,11 +177,13 @@ def write_snapshot(conn, captured_at: str, settlement_count: int, row_count: int
 
 
 def stored_settlements(conn) -> list:
-    """All ingested settlement dates, sorted ascending (ISO dates sort
+    """All settlement dates ingested with rows, sorted ascending (ISO dates sort
     chronologically)."""
     return [
         r[0]
-        for r in conn.execute("SELECT settlement_date FROM settlements ORDER BY settlement_date")
+        for r in conn.execute(
+            "SELECT settlement_date FROM settlements WHERE row_count > 0 ORDER BY settlement_date"
+        )
     ]
 
 

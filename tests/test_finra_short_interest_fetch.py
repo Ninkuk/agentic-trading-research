@@ -3,6 +3,8 @@ import urllib.error
 
 import pytest
 
+from sources.common.parse import FeedFormatError
+from sources.screeners.finra_short_interest import fetch as short_interest_fetch
 from sources.screeners.finra_short_interest.fetch import (
     _http_get,
     fetch_settlement,
@@ -108,3 +110,25 @@ def test_http_get_retries_on_503_then_succeeds():
     out = _http_get("http://x", opener=opener, base_delay=1.0, sleep=slept.append)
     assert out == "OK"
     assert slept == [1.0]
+
+
+def test_parse_file_reads_quoted_values():
+    text = (
+        '"20261215"|"A"|"Agilent ""A"" Inc."|"A"|"NYSE"|"4585658"|"4605029"||"1511190"|"3.03"||'
+        '"-0.42"|"-19371"|"2026-12-15"\n'
+    )
+    (row,) = short_interest_fetch.parse_file(text)
+    assert row["symbol"] == "A"
+    assert row["issue_name"] == 'Agilent "A" Inc.'
+    assert row["settlement_date"] == "2026-12-15"
+    assert (row["current_short_qty"], row["days_to_cover"], row["change_pct"]) == (
+        4585658,
+        3.03,
+        -0.42,
+    )
+
+
+def test_fetch_settlement_raises_when_most_lines_do_not_parse():
+    text = "header\n" + "a|b|c\n" * 100
+    with pytest.raises(FeedFormatError):
+        short_interest_fetch.fetch_settlement("2026-12-15", get=lambda url, opener=None: text)

@@ -4,6 +4,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 from datetime import date as date_cls
 
+from sources.common.parse import FeedFormatError
 from sources.screeners.finra_short_volume import db, fetch
 
 # On incremental re-runs, re-fetch this many trailing already-stored days so a
@@ -56,6 +57,7 @@ def run(
 
         day_count = 0
         total_rows = 0
+        drifted: list[str] = []
         for day in all_days:
             if not full and day in stored_set and day not in refetch:
                 continue
@@ -68,6 +70,9 @@ def run(
                 db.record_day(conn, day, now_iso, written)
                 total_rows += written
                 day_count += 1
+            except FeedFormatError:
+                conn.rollback()
+                drifted.append(day)
             except Exception as e:  # skip-and-continue on any per-day failure
                 # Roll back the failed day's uncommitted writes, then log only the
                 # exception class — never str(e)/e.url.
@@ -80,6 +85,8 @@ def run(
             db.prune(conn, keep_days, now_iso)
     finally:
         conn.close()
+    if drifted:
+        raise FeedFormatError(f"file format changed: {', '.join(drifted)}")
     return snapshot_id, day_count, total_rows
 
 

@@ -4,7 +4,7 @@ from datetime import date as _date
 
 import sources.common.http_client as http_client
 from sources.common.http_client import DEFAULT_UA, RETRY_CDN
-from sources.common.parse import coerce, to_int
+from sources.common.parse import coerce, require_parsed, to_int
 
 FILES_BASE = "https://cdn.finra.org/equity/otcmarket/biweekly"
 
@@ -32,6 +32,14 @@ def _norm_iso(raw) -> str | None:
         return _date.fromisoformat(raw).isoformat()
     except (TypeError, ValueError):
         return None
+
+
+def _unquote(cell: str) -> str:
+    """FINRA quotes every value in newer files and none in older ones."""
+    cell = cell.strip()
+    if len(cell) >= 2 and cell[0] == cell[-1] == '"':
+        cell = cell[1:-1].replace('""', '"').strip()
+    return cell
 
 
 def _to_float(raw):
@@ -76,7 +84,7 @@ def parse_file(text: str) -> list[dict]:
             chg,
             _chgprev,
             sdate,
-        ) = (p.strip() for p in parts[:14])
+        ) = (_unquote(p) for p in parts[:14])
         settlement_date = _norm_iso(sdate)
         current_short_qty = to_int(cur)
         if not symbol or settlement_date is None or current_short_qty is None:
@@ -115,4 +123,4 @@ def fetch_settlement(date: str, get=_http_get, opener=None):
         if e.code in (403, 404):
             return None
         raise
-    return parse_file(text)
+    return require_parsed(parse_file(text), text)

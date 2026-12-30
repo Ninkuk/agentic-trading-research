@@ -3,7 +3,7 @@ import urllib.error
 
 import sources.common.http_client as http_client
 from sources.common.http_client import DEFAULT_UA, RETRY_CDN
-from sources.common.parse import coerce, yyyymmdd_to_iso
+from sources.common.parse import coerce, require_parsed, yyyymmdd_to_iso
 
 FILES_BASE = "https://cdn.finra.org/equity/regsho/daily"
 
@@ -38,8 +38,10 @@ def parse_file(text: str) -> list[dict]:
             continue
         d_raw, symbol, sv, sev, tv, market = (p.strip() for p in parts[:6])
         date = yyyymmdd_to_iso(d_raw)
-        short_volume = coerce(sv, int)
-        total_volume = coerce(tv, int)
+        # Volumes carry fractional shares; the ratio uses them, the columns are whole.
+        short_volume = coerce(sv, float)
+        exempt_volume = coerce(sev, float)
+        total_volume = coerce(tv, float)
         if not symbol or date is None or short_volume is None or total_volume is None:
             continue
         short_ratio = (short_volume / total_volume) if total_volume else None
@@ -47,9 +49,9 @@ def parse_file(text: str) -> list[dict]:
             {
                 "symbol": symbol,
                 "date": date,
-                "short_volume": short_volume,
-                "short_exempt_volume": coerce(sev, int),
-                "total_volume": total_volume,
+                "short_volume": round(short_volume),
+                "short_exempt_volume": None if exempt_volume is None else round(exempt_volume),
+                "total_volume": round(total_volume),
                 "short_ratio": short_ratio,
                 "market": market or None,
             }
@@ -74,4 +76,4 @@ def fetch_day(date: str, get=_http_get, opener=None):
         if e.code in (403, 404):
             return None
         raise
-    return parse_file(text)
+    return require_parsed(parse_file(text), text)

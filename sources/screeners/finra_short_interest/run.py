@@ -4,6 +4,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 from datetime import date as date_cls
 
+from sources.common.parse import FeedFormatError
 from sources.screeners.finra_short_interest import db, fetch
 
 # On incremental re-runs, re-fetch this many trailing already-stored settlements
@@ -86,6 +87,7 @@ def run(
 
         settlement_count = 0
         total_rows = 0
+        drifted: list[str] = []
         for s in all_settlements:
             if not full and s in stored_set and s not in refetch:
                 continue
@@ -98,6 +100,9 @@ def run(
                 db.record_settlement(conn, s, now_iso, written)
                 total_rows += written
                 settlement_count += 1
+            except FeedFormatError:
+                conn.rollback()
+                drifted.append(s)
             except Exception as e:  # skip-and-continue on any per-settlement failure
                 # Roll back this settlement's uncommitted writes, then log ONLY
                 # the exception class — never str(e)/e.url.
@@ -110,6 +115,8 @@ def run(
             db.prune(conn, keep_days, now_iso)
     finally:
         conn.close()
+    if drifted:
+        raise FeedFormatError(f"file format changed: {', '.join(drifted)}")
     return snapshot_id, settlement_count, total_rows
 
 

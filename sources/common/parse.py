@@ -17,6 +17,20 @@ def to_float(value) -> float | None:
         return None
 
 
+class FeedFormatError(ValueError):
+    """A feed's layout changed: most of a non-empty file no longer parses."""
+
+
+def require_parsed(rows: list, text: str) -> list:
+    """Return `rows`, or raise if under half of the file's lines produced one.
+    Parsers skip malformed lines, so without this floor a format change reads
+    as a quiet day. Tiny files are exempt."""
+    lines = sum(1 for line in text.splitlines() if line.strip())
+    if lines >= 20 and len(rows) < lines / 2:
+        raise FeedFormatError(f"parsed {len(rows)} of {lines} lines")
+    return rows
+
+
 def coerce[T](raw, cast: Callable[[str], T]) -> T | None:
     """Strip a string cell and apply ``cast``; blank/unparseable -> None."""
     raw = (raw or "").strip() if isinstance(raw, str) or raw is None else raw

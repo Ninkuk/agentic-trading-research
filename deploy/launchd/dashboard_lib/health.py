@@ -93,7 +93,6 @@ ROW_COUNT_COL = {
 # these for an empty count (probe days / bimonthly / empty-by-design domains).
 EMPTY_OK = {
     "ftd.db",  # SEC fails-to-deliver probe days write zero-row snapshots
-    "short_interest.db",  # FINRA short interest is bimonthly; off-cycle runs are empty
     "nyfed.db",  # some NY Fed domains (iorb, primary_dealer) are empty by design
 }
 
