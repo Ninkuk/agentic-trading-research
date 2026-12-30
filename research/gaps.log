@@ -147,3 +147,7 @@
 2026-12-24 TTD thesis=2026-12-24 source-acquisition ttd-schedule-13g-filings-2026-10-05-10-07-10-30-not-opened-non-load-bearing doc=schedule-13g bench=kill-thesis
 2026-12-24 YETI thesis=2026-12-24 source-acquisition yeti-q3-2026-slides-stockanalysis-file-3986034-not-fetched-non-load-bearing doc=investor-deck bench=kill-thesis
 2026-12-27 CNM thesis=2026-12-27 source-acquisition cnm-2026-12-03-8-k-harrington-investment-agreement-exhibits-cdr-board-voting-rights-and-termination-fees-sec-403-not-in-stockanalysis-filings-index-non-load-bearing doc=8-K bench=kill-thesis
+2026-12-29 STRL thesis=2026-12-29 source-acquisition strl-q3-2026-10-q-mdna-and-part-ii-webfetch-truncated-non-load-bearing doc=10-Q bench=kill-thesis
+2026-12-29 VEON thesis=2026-12-29 source-acquisition veon-fy25-20-f-financial-notes-nci-sbc-commitments-tax-webfetch-truncated-non-load-bearing doc=20-F bench=kill-thesis
+2026-12-29 UGP thesis=2026-12-29 source-acquisition ugp-q3-2026-6-k-release-and-segment-note-webfetch-truncated-at-25k-chars-non-load-bearing doc=earnings-letter bench=kill-thesis
+2026-12-29 UGP thesis=2026-12-29 source-acquisition ugp-q3-2026-call-transcript-not-found-on-company-host-non-load-bearing doc=transcript bench=kill-thesis
