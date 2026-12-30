@@ -1,4 +1,5 @@
 import urllib.error
+from pathlib import Path
 
 import pytest
 
@@ -195,3 +196,24 @@ def test_make_opener_attaches_headers_and_reads_body():
     # urllib title-cases header names
     assert seen["headers"].get("X-app-token") == "TOK"
     assert seen["headers"].get("User-agent") == "UA"
+
+
+def test_contact_address_is_only_in_the_sec_user_agent():
+    # SEC refuses clients without a contact; every other host gets a generic name.
+    assert "@" in http_client.SEC_UA["User-Agent"]
+    assert "@" not in http_client.DEFAULT_UA["User-Agent"]
+
+
+def test_only_sec_fetchers_use_the_sec_user_agent():
+    root = Path(http_client.__file__).resolve().parents[2]
+    users = {
+        p.relative_to(root).as_posix()
+        for top in ("sources", "tools", "deploy")
+        for p in (root / top).rglob("*.py")
+        if "SEC_UA" in p.read_text()
+    }
+    assert users == {
+        "sources/common/http_client.py",
+        "sources/screeners/edgar_screener/fetch.py",
+        "sources/screeners/ftd_screener/fetch.py",
+    }

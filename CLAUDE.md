@@ -271,7 +271,8 @@ with a fetch that lives outside it — skill prose or `yt-dlp`. Not registered i
   `v_upcoming_auctions`) build on this.
 - **`sources/common/http_client.py`** — bounded exponential-backoff `http_get` (honors
   `Retry-After`), `make_opener(headers, decode=)`, `make_getter(opener, retry_status)` (binds a
-  module's `_http_get` with every seam still injectable), `DEFAULT_UA`, the three retry
+  module's `_http_get` with every seam still injectable), `DEFAULT_UA`
+  (generic), `SEC_UA` (carries the contact SEC requires; sec.gov only), the three retry
   families (`RETRY_SEC`, `RETRY_THROTTLE_5XX`, `RETRY_CDN`), and a `RateLimiter` token bucket. Note the
   process-wide `SEC_RATE_LIMITER` (9 req/s) keyed on `SEC_HOST_KEY="sec.gov"` — **all** SEC
   fetchers (`edgar`, `ftd`, `fundamentals`) must acquire under that one key so the per-IP cap

@@ -6,7 +6,7 @@ import urllib.request
 import zipfile
 
 import sources.common.http_client as http_client
-from sources.common.http_client import DEFAULT_UA, RETRY_SEC
+from sources.common.http_client import RETRY_SEC, SEC_UA
 from sources.common.parse import coerce, yyyymmdd_to_iso
 
 FILES_BASE = "https://www.sec.gov/files/data/fails-deliver-data"
@@ -67,7 +67,7 @@ def parse_file(text: str) -> tuple[list[dict], int | None]:
     return rows, trailer_count
 
 
-_UA = DEFAULT_UA
+_UA = SEC_UA
 _RETRY_STATUS = RETRY_SEC  # SEC throttles with 403 (like EDGAR)
 
 

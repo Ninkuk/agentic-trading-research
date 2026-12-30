@@ -10,7 +10,9 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 
-DEFAULT_UA = {"User-Agent": "agentic-trading-research ninadk.dev@gmail.com"}
+DEFAULT_UA = {"User-Agent": "generic-research-client/1.0"}
+# Carries a contact address, which SEC requires. Send it to sec.gov only.
+SEC_UA = {"User-Agent": "agentic-trading-research ninadk.dev@gmail.com"}
 
 RETRY_SEC = frozenset({403, 429, 503})  # SEC throttles with 403 (not 429)
 RETRY_THROTTLE_5XX = frozenset({429, 500, 502, 503, 504})

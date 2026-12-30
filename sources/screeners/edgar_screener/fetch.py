@@ -4,7 +4,7 @@ import urllib.error
 from datetime import datetime
 
 import sources.common.http_client as http_client
-from sources.common.http_client import DEFAULT_UA, RETRY_SEC
+from sources.common.http_client import RETRY_SEC, SEC_UA
 
 ARCHIVES_BASE = "https://www.sec.gov/Archives/edgar/daily-index"
 
@@ -81,7 +81,7 @@ def index_url(index_date: str, base: str = ARCHIVES_BASE) -> str:
 
 
 TICKER_MAP_URL = "https://www.sec.gov/files/company_tickers.json"
-_UA = DEFAULT_UA
+_UA = SEC_UA
 
 _RETRY_STATUS = RETRY_SEC  # SEC throttles with 403 (not 429)
 
