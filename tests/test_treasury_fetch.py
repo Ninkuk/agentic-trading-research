@@ -103,14 +103,15 @@ def test_parse_debt_penny_and_avg_rates_and_auctions():
                 "auction_date": "2026-01-12",
                 "security_type": "Note",
                 "security_term": "10-Year",
-                "high_yield_rate": "4.1",
+                "high_yield": "4.1",
                 "bid_to_cover_ratio": "2.6",
                 "offering_amt": "39000000000",
-                "total_accepted_amt": "39000000000",
+                "total_accepted": "39000000000",
             }
         ]
     )[0]
     assert ar["bid_to_cover_ratio"] == 2.6 and ar["high_yield"] == 4.1
+    assert ar["total_accepted"] == 39e9
 
 
 def test_parse_yield_curve_extracts_tenors():
@@ -155,3 +156,41 @@ def test_fetch_dataset_retries_503_then_succeeds():
 
     fetch.fetch_dataset("v2/accounting/od/debt_to_penny", get=get)
     assert calls["n"] == 2 and slept == [1.0]
+
+
+def _announced(**over):
+    return {
+        "cusip": "91282CSE2",
+        "securityType": "Note",
+        "securityTerm": "7-Year",
+        "announcementDate": "2026-12-23T00:00:00",
+        "competitiveAuctionCloseDate": "2026-12-29T00:00:00",
+        "issueDate": "2026-12-31T00:00:00",
+        "highYield": "4.985",
+        "bidToCoverRatio": "2.30",
+        "offeringAmount": "44000000000",
+        "totalParAwardedInsideOfOfferingAmount": "44000015600",
+        "totalParAwardedOutsideOfOfferingAmount": "4334407100",
+        **over,
+    }
+
+
+def test_announced_auctions_parse_like_fiscal_data():
+    records = fetch.fetch_announced_auctions(get=lambda url: json.dumps([_announced()]))
+    (up,) = fetch.parse_upcoming_auctions(records)
+    assert (up["auction_date"], up["issue_date"]) == ("2026-12-29", "2026-12-31")
+    (res,) = fetch.parse_auction_results(records)
+    assert (res["high_yield"], res["bid_to_cover_ratio"]) == (4.985, 2.3)
+    assert res["total_accepted"] == 48334422700
+
+
+def test_unheld_auction_has_blank_results():
+    raw = _announced(
+        highYield="",
+        bidToCoverRatio="",
+        totalParAwardedInsideOfOfferingAmount="",
+        totalParAwardedOutsideOfOfferingAmount="",
+    )
+    records = fetch.fetch_announced_auctions(get=lambda url: json.dumps([raw]))
+    (res,) = fetch.parse_auction_results(records)
+    assert res["bid_to_cover_ratio"] is None and res["total_accepted"] is None

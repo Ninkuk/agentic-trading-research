@@ -1,3 +1,5 @@
+import pytest
+
 from sources.screeners.cboe_options import db
 from sources.screeners.cboe_options import run as run_mod
 
@@ -152,3 +154,17 @@ def test_run_writes_skew_term_rollup_beside_iv30(tmp_path):
     ).fetchone()
     assert row[0] == "2026-07-31" and row[1] == "2026-10-02"
     assert abs(row[2] - 0.05) < 1e-12 and abs(row[3] - 0.06) < 1e-12
+
+
+def test_main_exits_nonzero_when_every_symbol_fails(tmp_path, monkeypatch, capsys):
+    dbp = str(tmp_path / "opt.db")
+    monkeypatch.setattr(run_mod, "run", lambda *a, **k: (1, 0, 0))
+    with pytest.raises(SystemExit) as e:
+        run_mod.main(["--db", dbp, "--only", "AAPL,MSFT"])
+    assert e.value.code == 1
+    assert "all 2 symbols failed" in capsys.readouterr().err
+
+
+def test_main_exits_cleanly_when_some_symbols_succeed(tmp_path, monkeypatch):
+    monkeypatch.setattr(run_mod, "run", lambda *a, **k: (1, 1, 50))
+    run_mod.main(["--db", str(tmp_path / "opt.db"), "--only", "AAPL,MSFT"])

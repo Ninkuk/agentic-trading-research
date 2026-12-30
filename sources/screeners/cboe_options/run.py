@@ -75,6 +75,10 @@ def main(argv=None):
     )
     _, sc, rc = run(a.db, symbols=symbols, keep_days=a.keep_days)
     print(f"stored {rc} option rows across {sc} symbols into {a.db}")
+    # Per-symbol failures are skipped, so a total outage must fail the job itself.
+    if symbols and sc == 0:
+        print(f"error: all {len(symbols)} symbols failed", file=sys.stderr)
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

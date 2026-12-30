@@ -81,3 +81,37 @@ def test_run_keep_days_prunes_snapshots_not_future_events(tmp_path):
     conn = sqlite3.connect(db_path)
     assert conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 1
+
+
+def test_run_fills_dates_fred_lacks_from_bea(tmp_path):
+    db_path = str(tmp_path / "e.db")
+    _, count = runmod.run(
+        db_path,
+        only=["53"],
+        api_key="K",
+        fetch_one=lambda rid, key, today: _raw(rid, ["2026-08-26"]),
+        fetch_bea=lambda today: _raw(53, ["2026-08-26", "2027-01-28"]) + _raw(54, ["2027-01-28"]),
+        now_iso=NOW,
+    )
+    assert count == 2
+    conn = sqlite3.connect(db_path)
+    assert conn.execute("SELECT event_date, source FROM events ORDER BY 1").fetchall() == [
+        ("2026-08-26", "fred"),
+        ("2027-01-28", "bea"),
+    ]
+
+
+def test_run_survives_bea_failure(tmp_path, capsys):
+    def boom(today):
+        raise RuntimeError("down")
+
+    _, count = runmod.run(
+        str(tmp_path / "e.db"),
+        only=["53"],
+        api_key="K",
+        fetch_one=lambda rid, key, today: _raw(rid, ["2026-08-26"]),
+        fetch_bea=boom,
+        now_iso=NOW,
+    )
+    assert count == 1
+    assert "skipping bea: RuntimeError" in capsys.readouterr().err

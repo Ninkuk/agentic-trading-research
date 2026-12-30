@@ -8,6 +8,7 @@ __all__ = [
     "require_api_key",
     "_http_get",
     "fetch_all_release_dates",
+    "fetch_bea_release_dates",
     "fetch_release_dates",
     "parse_release_dates",
 ]
@@ -15,6 +16,10 @@ __all__ = [
 # The key parameter: default (false) strips future dates, making the endpoint
 # backward-looking and useless for a monitor. 'true' surfaces the forward calendar.
 _NO_DATA = "true"
+
+# BEA's own schedule runs a year ahead; FRED lists the next year's dates late.
+BEA_SCHEDULE_URL = "https://apps.bea.gov/API/signup/release_dates.json"
+_BEA_RELEASES = {"Gross Domestic Product": 53, "Personal Income and Outlays": 54}
 
 
 def fetch_all_release_dates(api_key, today, get=_http_get) -> list[dict]:
@@ -47,7 +52,18 @@ def fetch_release_dates(release_id, api_key, today, get=_http_get) -> list[dict]
     return json.loads(get(url)).get("release_dates", [])
 
 
-def parse_release_dates(rows: list[dict], by_id: dict) -> list[dict]:
+def fetch_bea_release_dates(today, get=_http_get) -> list[dict]:
+    """BEA's upcoming GDP and PCE dates, in the shape of FRED's release-date rows."""
+    schedule = json.loads(get(BEA_SCHEDULE_URL))
+    return [
+        {"release_id": release_id, "release_name": name, "date": stamp[:10]}
+        for name, release_id in _BEA_RELEASES.items()
+        for stamp in schedule.get(name, {}).get("release_dates", [])
+        if stamp[:10] >= today
+    ]
+
+
+def parse_release_dates(rows: list[dict], by_id: dict, source: str = "fred") -> list[dict]:
     """Pure: filter raw FRED release-date rows to catalog ids and map each to an
     events row. event_time comes from the catalog's known-time (FRED gives the
     date only). Status is 'scheduled' for v1 — FRED carries no verified
@@ -65,7 +81,7 @@ def parse_release_dates(rows: list[dict], by_id: dict) -> list[dict]:
                 "subtype": str(release.release_id),
                 "title": raw.get("release_name") or release.label,
                 "status": "scheduled",
-                "source": "fred",
+                "source": source,
                 "payload": json.dumps({"release_id": release.release_id}),
             }
         )

@@ -17,6 +17,7 @@ def run(
     keep_days=None,
     api_key=None,
     fetch_one=fetch.fetch_release_dates,
+    fetch_bea=fetch.fetch_bea_release_dates,
     now_iso=None,
 ):
     """Fetch upcoming release dates for the selected FRED releases, upsert them
@@ -45,6 +46,15 @@ def run(
                 conn.rollback()
                 print(f"warning: skipping {release_id}: {type(e).__name__}", file=sys.stderr)
                 continue
+        if {53, 54} & set(ids):
+            try:
+                have = {(r["event_type"], r["event_date"]) for r in rows}
+                bea = fetch.parse_release_dates(
+                    fetch_bea(today), {i: by_id[i] for i in ids}, source="bea"
+                )
+                rows.extend(r for r in bea if (r["event_type"], r["event_date"]) not in have)
+            except Exception as e:
+                print(f"warning: skipping bea: {type(e).__name__}", file=sys.stderr)
         count = monitor_common.upsert_events(conn, rows, now_iso)
         snapshot_id = monitor_common.write_snapshot(conn, now_iso, count, "fred")
         if keep_days is not None:

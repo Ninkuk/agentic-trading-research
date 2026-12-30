@@ -26,6 +26,35 @@ _HANDLERS = {
 }
 
 
+_AUCTIONS = ("upcoming_auctions", "auction_results")
+
+
+def _auction_records(ds, start, fetch_dataset, fetch_announced) -> list:
+    """FiscalData's full history, then TreasuryDirect's recent auctions (last wins
+    on upsert). Either feed alone is enough; both failing raises."""
+
+    def recent():
+        rows = fetch_announced()
+        if ds.dataset_id == "auction_results":
+            rows = [r for r in rows if r["bid_to_cover_ratio"]]
+        return rows
+
+    records: list = []
+    failures: list[Exception] = []
+    for name, load in (
+        ("fiscaldata", lambda: fetch_dataset(ds.endpoint, since=start)),
+        ("treasurydirect", recent),
+    ):
+        try:
+            records.extend(load())
+        except Exception as e:
+            failures.append(e)
+            print(f"warning: {ds.dataset_id} {name}: {type(e).__name__}", file=sys.stderr)
+    if len(failures) == 2:
+        raise failures[0]
+    return records
+
+
 def run(
     db_path,
     only=None,
@@ -36,6 +65,7 @@ def run(
     full=False,
     fetch_dataset=fetch.fetch_dataset,
     fetch_yield_curve=fetch.fetch_yield_curve,
+    fetch_announced=fetch.fetch_announced_auctions,
     now_iso=None,
 ):
     """Fetch the selected Treasury datasets, upsert each into its table,
@@ -57,18 +87,18 @@ def run(
                 if dataset_id == "yield_curve":
                     rows = fetch_yield_curve(year)
                     n = db.write_yield_curve(conn, rows)
+                elif dataset_id in _AUCTIONS:
+                    parser, writer, _ = _HANDLERS[dataset_id]
+                    raw = _auction_records(ds, start, fetch_dataset, fetch_announced)
+                    n = writer(conn, parser(raw))
                 elif dataset_id in _HANDLERS:
                     parser, writer, table = _HANDLERS[dataset_id]
-                    # event datasets have no record_date floor; daily/monthly do
-                    if ds and ds.frequency == "event":
-                        since = start
-                    else:
-                        since = since_floor(
-                            max_date(conn, table, "record_date"),
-                            start,
-                            full,
-                            lookback_days=_LOOKBACK_DAYS,
-                        )
+                    since = since_floor(
+                        max_date(conn, table, "record_date"),
+                        start,
+                        full,
+                        lookback_days=_LOOKBACK_DAYS,
+                    )
                     raw = fetch_dataset(ds.endpoint if ds else dataset_id, since=since)
                     n = writer(conn, parser(raw))
                 else:

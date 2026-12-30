@@ -76,3 +76,18 @@ def test_http_get_retries_503_then_succeeds():
     out = fetch._http_get("http://x", opener=opener, sleep=slept.append)
     assert json.loads(out) == PAYLOAD
     assert slept == [1.0]
+
+
+def test_fetch_bea_release_dates_keeps_upcoming_catalog_releases():
+    body = json.dumps(
+        {
+            "Gross Domestic Product": {
+                "release_dates": ["2026-12-23T13:30:00+00:00", "2027-01-28T13:30:00+00:00"]
+            },
+            "Corporate Profits": {"release_dates": ["2027-01-28T13:30:00+00:00"]},
+            "file_last_updated": "2026-12-29",
+        }
+    )
+    assert fetch.fetch_bea_release_dates("2026-12-29", get=lambda url: body) == [
+        {"release_id": 53, "release_name": "Gross Domestic Product", "date": "2027-01-28"}
+    ]

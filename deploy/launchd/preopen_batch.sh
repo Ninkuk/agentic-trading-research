@@ -1,11 +1,12 @@
 #!/bin/bash
 # Pre-open batch, serialized in one process so ordering never depends on
 # launchd and the SEC rate limiter is shared: earnings -> stocks -> etfs
-# -> reddit baseline. Skip-and-continue per job.
+# -> reddit baseline. Skip-and-continue per job; exits 1 if any step failed.
 set -uo pipefail
 source "$(dirname "$0")/env.sh"
 job_start "preopen"
 
+batch_rc=0
 step() {
     step_start "$@"
     # Capture $? into `rc` BEFORE it's used: word expansion runs $(date) first,
@@ -13,6 +14,7 @@ step() {
     # always prints 0 -- verified: bash -c 'false || echo "$(date) FAILED($?)"'.
     uv run python main.py "$@" || {
         rc=$?
+        batch_rc=1
         echo "[$(date '+%F %T')] FAILED($rc): $*" >&2
     }
 }
@@ -43,8 +45,10 @@ if [ -n "${WATCH:-}" ]; then
     step earnings --db data/earnings.db --only $WATCH
 else
     echo "[$(date '+%F %T')] FAILED: empty earnings watchlist" >&2
+    batch_rc=1
 fi
 step stocks --db data/stocks.db --type s --keep-days 30
 step stocks --db data/etfs.db --type e --keep-days 30
 step reddit --db data/reddit.db --keep-days 90
 echo "[$(date '+%F %T')] preopen batch done"
+exit "$batch_rc"

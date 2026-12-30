@@ -15,6 +15,8 @@ YIELD_CURVE_URL = (
     "https://home.treasury.gov/resource-center/data-chart-center/"
     "interest-rates/pages/xml?data=daily_treasury_yield_curve"
 )
+# TreasuryDirect publishes auctions same-day; FiscalData's auction tables can lag by months.
+ANNOUNCED_URL = "https://www.treasurydirect.gov/TA_WS/securities/announced?format=json&days=90"
 _UA = DEFAULT_UA
 _RETRY_STATUS = RETRY_THROTTLE_5XX
 _urlopen = http_client.make_opener(_UA)
@@ -50,6 +52,34 @@ def fetch_dataset(endpoint, *, fields=None, since=None, get=_http_get) -> list:
             break
         page += 1
     return records
+
+
+def fetch_announced_auctions(get=_http_get) -> list:
+    """The last 90 days of announced auctions from TreasuryDirect, renamed to
+    FiscalData's field names so both feeds share one parser. An auction not yet
+    held has blank result fields."""
+    out = []
+    for r in json.loads(get(ANNOUNCED_URL)):
+        awarded = [
+            to_float(r.get(f"totalParAwarded{side}OfOfferingAmount"))
+            for side in ("Inside", "Outside")
+        ]
+        held = [a for a in awarded if a is not None]
+        out.append(
+            {
+                "cusip": r["cusip"],
+                "security_type": r["securityType"],
+                "security_term": r["securityTerm"],
+                "announcemt_date": r["announcementDate"],
+                "auction_date": r["competitiveAuctionCloseDate"],
+                "issue_date": r["issueDate"],
+                "high_yield": r.get("highYield"),
+                "bid_to_cover_ratio": r.get("bidToCoverRatio"),
+                "offering_amt": r.get("offeringAmount"),
+                "total_accepted": sum(held) if held else None,
+            }
+        )
+    return out
 
 
 def parse_dts_cash(records) -> list:
@@ -109,10 +139,10 @@ def parse_auction_results(records) -> list:
             "auction_date": date_prefix(r.get("auction_date")),
             "security_type": r.get("security_type"),
             "security_term": r.get("security_term"),
-            "high_yield": to_float(r.get("high_yield_rate")),
+            "high_yield": to_float(r.get("high_yield")),
             "bid_to_cover_ratio": to_float(r.get("bid_to_cover_ratio")),
             "offering_amt": to_float(r.get("offering_amt")),
-            "total_accepted": to_float(r.get("total_accepted_amt")),
+            "total_accepted": to_float(r.get("total_accepted")),
         }
         for r in records
     ]

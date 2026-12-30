@@ -164,3 +164,50 @@ def test_run_keep_days_prunes_snapshots_not_facts(tmp_path):
     conn = sqlite3.connect(db_path)
     assert conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM debt_penny").fetchone()[0] == 1
+
+
+def _auction(cusip, date, btc):
+    return {
+        "cusip": cusip,
+        "security_type": "Note",
+        "security_term": "7-Year",
+        "announcemt_date": "2026-06-25",
+        "auction_date": date,
+        "issue_date": "2026-07-10",
+        "bid_to_cover_ratio": btc,
+    }
+
+
+def test_auction_results_add_recent_held_auctions(tmp_path):
+    db_path = str(tmp_path / "t.db")
+    runmod.run(
+        db_path,
+        only=["auction_results"],
+        fetch_dataset=lambda *a, **k: [_auction("OLD", "2026-05-01", "2.5")],
+        fetch_announced=lambda: [
+            _auction("HELD", "2026-07-02", "2.4"),
+            _auction("PENDING", "2026-07-08", ""),
+        ],
+        now_iso=NOW,
+    )
+    conn = sqlite3.connect(db_path)
+    assert {r[0] for r in conn.execute("SELECT cusip FROM auction_results")} == {"OLD", "HELD"}
+
+
+def test_either_auction_feed_alone_is_enough(tmp_path, capsys):
+    def boom(*a, **k):
+        raise RuntimeError("down")
+
+    def good(*a, **k):
+        return [_auction("A", "2026-07-08", "")]
+
+    for i, (main_feed, recent) in enumerate([(boom, good), (good, boom)]):
+        _, nds, nrows = runmod.run(
+            str(tmp_path / f"{i}.db"),
+            only=["upcoming_auctions"],
+            fetch_dataset=main_feed,
+            fetch_announced=recent,
+            now_iso=NOW,
+        )
+        assert (nds, nrows) == (1, 1)
+        assert "RuntimeError" in capsys.readouterr().err
